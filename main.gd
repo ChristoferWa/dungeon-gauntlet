@@ -79,7 +79,7 @@ func build_room() -> void:
 	e.background_color = Color("#171522")
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color("#9396c9")
-	e.ambient_light_energy = 0.65
+	e.ambient_light_energy = 0.48
 	env.environment = e
 	add_child(env)
 	for x in range(-4,5):
@@ -105,8 +105,9 @@ func build_room() -> void:
 	camera.position = Vector3(0,9,10)
 	camera.look_at(Vector3(0,0.5,-0.6))
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 13
+	camera.size = 12
 	camera.current = true
+	decorate_room()
 	hero = character(false,false)
 	hero.position = Vector3(0,0,2)
 
@@ -134,6 +135,7 @@ func character(skeleton: bool, boss: bool) -> Node3D:
 		n.scale = Vector3.ONE*1.65
 		for x in [-0.25,0.0,0.25]:
 			box(n,Vector3(0.12,0.35,0.15),Vector3(x,2.15,0),Color("#e1b14d"))
+	detail_character(n,skeleton,boss)
 	return n
 
 func build_ui() -> void:
@@ -143,6 +145,7 @@ func build_ui() -> void:
 	layer.add_child(root)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.theme = fantasy_theme()
 	var top = VBoxContainer.new()
 	root.add_child(top)
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
@@ -241,6 +244,7 @@ func strike(i: int, amount: float) -> void:
 	var t = create_tween()
 	t.tween_property(flash,"scale",Vector3.ONE*0.05,0.25)
 	t.tween_callback(flash.queue_free)
+	impact_sparks(n.position+Vector3(0,1.2,0),Color("#ffb44c"),6)
 	var label = Label3D.new()
 	add_child(label)
 	label.position = n.position+Vector3(0,2.3,0)
@@ -265,6 +269,7 @@ func use_ability(i: int) -> void:
 		if rage < 100:
 			return
 		rage = 0
+		pulse(hero.position,Color("#ff823a"),4.5)
 		for j in range(foes.size()):
 			strike(j,power*4)
 		return
@@ -273,18 +278,22 @@ func use_ability(i: int) -> void:
 	cooldowns[i] = [4.0,12.0,7.0,7.0][i]
 	match i:
 		0:
+			pulse(hero.position,Color("#ffb651"),3.2)
 			for j in range(foes.size()):
 				strike(j,power*2)
 		1:
 			shield = 4
+			pulse(hero.position,Color("#65cfff"),1.4)
 			status.text = "Shield Wall!"
 		2:
 			if enemy_timer<1.6:
 				enemy_timer = 4
 				status.text = "Interrupted!"
+			pulse(foes[selected].node.position,Color("#8ce8ff"),1.3)
 			strike(selected,power)
 		3:
 			var f = foes[selected]
+			pulse(f.node.position,Color("#ff4359"),1.7)
 			strike(selected,power*(4 if f.hp/f.max<0.35 else 1.5))
 
 func _process(delta: float) -> void:
@@ -318,7 +327,7 @@ func _process(delta: float) -> void:
 				game_over()
 		elif enemy_timer<1.6:
 			status.text = "ENEMY CAST: %.1fs — Pummel!" % enemy_timer
-	hud.text = "DUNGEON GAUNTLET  v0.0.2\nEncounter %d  |  Best %d" % [wave,best]
+	hud.text = "DUNGEON GAUNTLET  v0.0.3\nEncounter %d  |  Best %d" % [wave,best]
 	health.max_value = max_hp
 	health.value = hp
 	for i in range(target_buttons.size()):
@@ -381,3 +390,102 @@ func game_over() -> void:
 	b.custom_minimum_size.y = 60
 	b.pressed.connect(start_run)
 	rewards.add_child(b)
+
+func decorate_room() -> void:
+	var key = DirectionalLight3D.new()
+	add_child(key)
+	key.rotation_degrees = Vector3(-58,-30,0)
+	key.light_color = Color("#d6dfff")
+	key.light_energy = 0.85
+	key.shadow_enabled = true
+	for x in [-3.6,3.6]:
+		for z in [-4.3,0.0]:
+			box(self,Vector3(1.05,0.25,1.05),Vector3(x,0.05,z),Color("#63546a"))
+			box(self,Vector3(0.65,2.7,0.65),Vector3(x,1.45,z),Color("#51485f"))
+			for y in [0.35,1.2,2.55]:
+				box(self,Vector3(0.83,0.16,0.83),Vector3(x,y,z),Color("#786579"))
+			box(self,Vector3(1.0,0.3,1.0),Vector3(x,2.9,z),Color("#60536a"))
+	for x in [-1.65,1.65]:
+		box(self,Vector3(0.55,3.0,0.65),Vector3(x,1.5,-4.85),Color("#776477"))
+	for i in range(9):
+		var angle = PI*float(i)/8.0
+		var p = Vector3(cos(angle)*1.65,2.5+sin(angle)*1.3,-4.85)
+		var stone = box(self,Vector3(0.65,0.55,0.7),p,Color("#877084"))
+		stone.rotation.z = angle-PI/2
+	box(self,Vector3(2.4,2.7,0.1),Vector3(0,1.35,-5.15),Color("#211b32"))
+	for x in [-2.7,2.7]:
+		box(self,Vector3(0.95,1.7,0.12),Vector3(x,1.9,-4.8),Color("#713547"))
+		box(self,Vector3(1.15,0.13,0.17),Vector3(x,2.78,-4.65),Color("#b28a56"))
+		box(self,Vector3(0.09,1.5,0.04),Vector3(x,1.9,-4.71),Color("#b28a56"))
+	for z in range(-3,4):
+		for x in [-1.2,1.2]:
+			box(self,Vector3(0.07,0.018,0.88),Vector3(x,0.025,z*0.52),Color("#a27a48"))
+	for i in range(12):
+		var angle = TAU*i/12.0
+		var rune = box(self,Vector3(0.13,0.025,0.38),Vector3(cos(angle)*2.5,0.025,sin(angle)*2.5-1.6),Color("#6357a8"),true)
+		rune.rotation.y = -angle
+	for x in [-3.1,3.1]:
+		for i in range(4):
+			var rubble = box(self,Vector3(0.22,0.18,0.32),Vector3(x+randf_range(-0.3,0.3),0.05,-2+i*0.9),Color("#63576c"))
+			rubble.rotation.y = randf()*TAU
+
+func detail_character(n: Node3D, skeleton: bool, boss: bool) -> void:
+	var gold = Color("#cfa05c")
+	var dark = Color("#26283e")
+	if skeleton:
+		for y in [0.94,1.1,1.25]:
+			box(n,Vector3(0.62,0.07,0.07),Vector3(0,y,0.25),Color("#f0dcad"))
+		box(n,Vector3(0.39,0.17,0.28),Vector3(0,1.53,0.12),Color("#c1ab83"))
+		for x in [-0.13,0.13]:
+			box(n,Vector3(0.17,0.13,0.035),Vector3(x,1.77,0.29),dark)
+			ball(n,Vector3(x,1.77,0.32),Vector3(0.09,0.09,0.05),Color("#ff784e"),true)
+	else:
+		box(n,Vector3(0.62,0.94,0.10),Vector3(0,0.96,0.29),Color("#763b55"))
+		box(n,Vector3(0.64,0.12,0.5),Vector3(0,0.8,0),gold)
+		box(n,Vector3(0.18,0.18,0.07),Vector3(0,0.8,0.29),Color("#ffe09a"))
+		box(n,Vector3(0.57,0.1,0.57),Vector3(0,1.72,0),gold)
+		box(n,Vector3(0.12,0.24,0.62),Vector3(0,1.99,0),Color("#784254"))
+		for x in [-0.49,0.49]:
+			box(n,Vector3(0.43,0.09,0.48),Vector3(x,1.37,0),gold)
+	var shadow = ball(n,Vector3(0,0.015,0),Vector3(1.4,0.04,0.95),Color("#201b2a"))
+	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if boss:
+		for x in [-0.52,0.52]:
+			box(n,Vector3(0.36,0.17,0.55),Vector3(x,1.5,0),gold)
+
+func fantasy_theme() -> Theme:
+	var theme = Theme.new()
+	for state in ["normal","hover","pressed","disabled","focus"]:
+		var style = StyleBoxFlat.new()
+		style.bg_color = Color("#252338") if state == "normal" else Color("#41354a")
+		if state == "disabled":
+			style.bg_color = Color("#191923")
+		style.border_color = Color("#9c7951") if state != "disabled" else Color("#51495b")
+		style.set_border_width_all(1)
+		style.set_corner_radius_all(7)
+		style.content_margin_left = 5
+		style.content_margin_right = 5
+		theme.set_stylebox(state,"Button",style)
+	theme.set_color("font_color","Button",Color("#f5dfb6"))
+	theme.set_color("font_color","Label",Color("#f3deb7"))
+	return theme
+
+func impact_sparks(pos: Vector3, color: Color, count: int) -> void:
+	for i in range(count):
+		var spark = ball(self,pos,Vector3(0.12,0.12,0.12),color,true)
+		var dest = pos + Vector3(randf_range(-0.7,0.7),randf_range(0.2,0.9),randf_range(-0.6,0.6))
+		var tween = create_tween().set_parallel(true)
+		tween.tween_property(spark,"position",dest,0.28)
+		tween.tween_property(spark,"scale",Vector3.ONE*0.01,0.28)
+		tween.chain().tween_callback(spark.queue_free)
+
+func pulse(pos: Vector3, color: Color, radius: float) -> void:
+	var ring = Node3D.new()
+	add_child(ring)
+	ring.position = pos + Vector3(0,0.12,0)
+	for i in range(18):
+		var angle = TAU*i/18.0
+		ball(ring,Vector3(cos(angle),0,sin(angle)),Vector3(0.25,0.14,0.25),color,true)
+	var tween = create_tween()
+	tween.tween_property(ring,"scale",Vector3(radius,0.15,radius),0.35)
+	tween.tween_callback(ring.queue_free)
