@@ -11,6 +11,7 @@ var pending_side: int = 1
 var pending_destination: StringName = &"cave"
 var loot_offer: Array[int] = []
 var gear: Dictionary = {}
+var deaths_pending: int = 0
 var gear_power: float = 0
 var gear_hp: float = 0
 var cast_bars: Array[Label3D] = []
@@ -18,7 +19,7 @@ var cast_warning: Label
 var gear_label: Label
 var cast_progress: ProgressBar
 var ability_colors = [Color("#f18a4d"),Color("#55b9ff"),Color("#d4ac69"),Color("#e35b69"),Color("#f3cf65")]
-const GEAR = [{"slot":"weapon","id":"bone_cleaver","name":"Bone Cleaver","damage":8,"health":0},{"slot":"weapon","id":"runic_greatsword","name":"Runic Greatsword","damage":14,"health":0},{"slot":"helmet","id":"iron_helm","name":"Iron Helm","damage":0,"health":20},{"slot":"helmet","id":"horned_war_helm","name":"Horned War Helm","damage":2,"health":32},{"slot":"shoulders","id":"iron_pauldrons","name":"Iron Pauldrons","damage":2,"health":15},{"slot":"shoulders","id":"boneguard_shoulders","name":"Boneguard Shoulders","damage":4,"health":24}]
+const GEAR = [{"slot":"weapon","id":"cleaver","name":"Bone Cleaver","damage":8,"health":0},{"slot":"weapon","id":"eclipse","name":"Runic Greatsword","damage":14,"health":0},{"slot":"helmet","id":"barbute","name":"Iron Helm","damage":0,"health":20},{"slot":"helmet","id":"horns","name":"Horned War Helm","damage":2,"health":32},{"slot":"shoulders","id":"spikes","name":"Iron Pauldrons","damage":2,"health":15},{"slot":"shoulders","id":"wings","name":"Boneguard Shoulders","damage":4,"health":24}]
 
 
 var hp: float = 100
@@ -108,7 +109,7 @@ func build_room() -> void:
 func character(skeleton: bool, boss: bool, kind: String = "Skeleton") -> Node3D:
 	var n = Actor.new()
 	add_child(n)
-	n.setup("Warrior" if not skeleton else ("Bone King" if boss else kind))
+	n.setup("Warrior" if not skeleton else kind)
 	return n
 
 func build_ui() -> void:
@@ -191,8 +192,11 @@ func start_run() -> void:
 	gear.clear()
 	gear_power = 0
 	gear_hp = 0
-	if hero.has_method("reset_equipment"):
-		hero.call("reset_equipment")
+	if is_instance_valid(hero):
+		hero.free()
+	hero = character(false,false)
+	hero.position = home
+	room.call("add_shadow",hero)
 	room.call("load_biome",&"cave")
 	hp = 100
 	max_hp = 100
@@ -204,6 +208,8 @@ func start_run() -> void:
 func next_wave() -> void:
 	phase = "combat"
 	reset_attack()
+	deaths_pending = 0
+	hero.call("idle")
 	cast_bars.clear()
 	for f in foes:
 		if is_instance_valid(f.node):
@@ -216,7 +222,9 @@ func next_wave() -> void:
 	var boss = wave % 10 == 0
 	var count = 1 if boss else mini(3,1+wave%3)
 	for i in range(count):
-		var n = character(true,boss,["Skeleton","Necromancer","Guard"][i])
+		var kinds = ["Bonecrawler","Flesh Hound","Grave Hexer"] if room.get("biome")==&"cave" else ["Crypt Guard","Grave Hexer","Bonecrawler"]
+		var kind: String = ("Broodmother" if room.get("biome")==&"cave" else "Bone King") if boss else kinds[(i+wave-1)%3]
+		var n = character(true,boss,kind)
 		n.position = room.call("enemy_spawns",count)[i]
 		room.call("add_shadow",n)
 		var marker = Label3D.new()
@@ -229,7 +237,7 @@ func next_wave() -> void:
 		marker.hide()
 		cast_bars.append(marker)
 		var life = (65.0+wave*11.0)*(3.0 if boss else 1.0)
-		foes.append({"node":n,"hp":life,"max":life,"name":"Bone King" if boss else ["Skeleton","Necromancer","Guard"][i]})
+		foes.append({"node":n,"hp":life,"max":life,"name":kind})
 		var b = Button.new()
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.custom_minimum_size.y = 42
@@ -273,6 +281,8 @@ func apply_hit(i: int, amount: float) -> void:
 	lt.tween_property(label,"position:y",label.position.y+0.8,0.65)
 	lt.tween_callback(label.queue_free)
 	if f.hp <= 0:
+		deaths_pending += 1
+		n.death_finished.connect(on_enemy_death_finished,CONNECT_ONE_SHOT)
 		n.die()
 		for j in range(foes.size()):
 			if foes[j].hp>0:
@@ -329,7 +339,7 @@ func _process(delta: float) -> void:
 		for f in foes:
 			if f.hp>0:
 				alive += 1
-		if alive == 0 and not attack_busy:
+		if alive == 0 and not attack_busy and deaths_pending == 0:
 			finish_wave()
 		elif alive > 0 and enemy_timer<=0:
 			for f in foes:
@@ -342,11 +352,11 @@ func _process(delta: float) -> void:
 			if hp<=0:
 				hp = 0
 				game_over()
-		elif enemy_timer<1.6:
+		elif alive > 0 and enemy_timer<1.6:
 			status.text = "Incoming attack — interrupt or defend!"
 	hud.text = "DUNGEON GAUNTLET  v0.0.5\n%s  ·  Encounter %d  |  Best %d" % ["Hollow Caverns" if room.get("biome")==&"cave" else "Forgotten Crypt",wave,best]
 	update_telegraphs()
-	gear_label.text = "Gear: "+", ".join(PackedStringArray(gear.values().map(func(item): return item.name))) if not gear.is_empty() else "Gear: starting equipment"
+	gear_label.text = "Gear: %d equipped  |  +%d DMG  +%d HP" % [gear.size(),int(gear_power),int(gear_hp)]
 	health.max_value = max_hp
 	health.value = hp
 	for i in range(target_buttons.size()):
@@ -417,6 +427,7 @@ func game_over() -> void:
 	active = false
 	phase = "dead"
 	reset_attack()
+	hero.call("idle")
 	status.text = "GAME OVER — Cleared %d encounters" % (wave-1)
 	clear_rewards()
 	var b = Button.new()
@@ -489,12 +500,16 @@ func play_next_attack() -> void:
 		var contact: Vector3 = target.position-direction*(1.1 if target.scale.x<1.5 else 1.6)
 		attack_busy = true
 		hero.rotation.y = atan2(direction.x,direction.z)
+		hero.call("run")
 		attack_tween = create_tween()
 		attack_tween.tween_property(hero,"position",contact,0.19).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		attack_tween.tween_callback(func(): hero.call("attack"))
+		attack_tween.tween_callback(func():
+			hero.call("idle")
+			hero.call("attack"))
 		attack_tween.tween_interval(0.20)
 		attack_tween.tween_callback(resolve_contact.bind(i,float(request.damage)))
 		attack_tween.tween_interval(0.06)
+		attack_tween.tween_callback(func(): hero.call("run"))
 		attack_tween.tween_property(hero,"position",home,0.20)
 		attack_tween.tween_callback(end_attack)
 		return
@@ -516,6 +531,7 @@ func resolve_contact(i: int, damage: float) -> void:
 	apply_hit(i,damage)
 
 func end_attack() -> void:
+	hero.call("idle")
 	attack_busy = false
 	hero.rotation.y = PI
 	play_next_attack()
@@ -554,7 +570,9 @@ func begin_travel(side: int, destination: StringName) -> void:
 	for f in foes:
 		if is_instance_valid(f.node):
 			f.node.hide()
+	hero.call("walk")
 	if not room.call("transition_to",hero,side,destination):
+		hero.call("idle")
 		phase = "path"
 		room.call("show_paths")
 
@@ -580,8 +598,11 @@ func show_gear_rewards() -> void:
 func equip_reward(i: int) -> void:
 	if phase != "gear" or not loot_offer.has(i):
 		return
-	phase = "travel"
 	var item: Dictionary = GEAR[i]
+	if not hero.call("equip",item.slot,item.id):
+		status.text = "Equipment unavailable — choose another item"
+		return
+	phase = "travel"
 	var previous: Dictionary = gear.get(item.slot,{})
 	var delta_damage: float = float(item.damage)-float(previous.get("damage",0))
 	var delta_health: float = float(item.health)-float(previous.get("health",0))
@@ -591,8 +612,9 @@ func equip_reward(i: int) -> void:
 	hp = clampf(hp+maxf(delta_health,0),1,max_hp)
 	gear_power += delta_damage
 	gear_hp += delta_health
-	if hero.has_method("equip"):
-		hero.call("equip",item.slot,item.id)
 	pulse(hero.position,Color("#ffd67c"),1.7)
 	rewards.hide()
 	begin_travel(pending_side,pending_destination)
+
+func on_enemy_death_finished() -> void:
+	deaths_pending = maxi(0,deaths_pending-1)
