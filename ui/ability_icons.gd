@@ -11,7 +11,7 @@ const ART = [
 
 static func make_icon(i: int) -> Texture2D:
 	var index = clampi(i,0,ART.size()-1)
-	var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect x="2" y="2" width="60" height="60" rx="8" fill="#1b1725" stroke="'+COLORS[index]+'" stroke-width="2"/><circle cx="32" cy="32" r="24" fill="'+COLORS[index]+'" opacity=".15"/>'+ART[index]+'</svg>'
+	var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 64 64"><defs><radialGradient id="g"><stop stop-color="#68516a"/><stop offset="1" stop-color="#10121b"/></radialGradient></defs><rect x="2" y="2" width="60" height="60" rx="8" fill="url(#g)" stroke="'+COLORS[index]+'" stroke-width="2"/><circle cx="32" cy="32" r="24" fill="'+COLORS[index]+'" opacity=".15"/><path d="M5 18V5H18M46 5H59V18M59 46V59H46M18 59H5V46" fill="none" stroke="#e9d4a0" stroke-width="1.5" opacity=".8"/>'+ART[index]+'</svg>'
 	var image = Image.new()
 	image.load_svg_from_string(svg,1.0)
 	return ImageTexture.create_from_image(image)
