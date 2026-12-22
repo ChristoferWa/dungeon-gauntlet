@@ -109,8 +109,10 @@ func _set_room(id: StringName) -> void:
 	dust.color = Color("ffcb73") if id == &"cave" else Color("92ffce")
 	biome_loaded.emit(id)
 
-func show_paths() -> void:
+func show_paths(single_side: int = 0) -> void:
 	if not busy and not tap.visible:
+		for button in paths.get_children():
+			button.visible = single_side == 0 or button.side == single_side
 		paths.show()
 
 func _choose(side: int) -> void:
