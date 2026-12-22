@@ -354,7 +354,7 @@ func use_ability(i: int) -> void:
 			for j in range(foes.size()):
 				queue_attack(j,power*2,0)
 		1:
-			shield = 3
+			shield = 4
 			VFX.guard(self,hero)
 			status.text = "Shield Block!"
 			audio.play_sound("block")
@@ -373,8 +373,9 @@ func use_ability(i: int) -> void:
 
 func _process(delta: float) -> void:
 	elapsed += delta
-	if active:
+	if phase != "menu" and phase != "dead":
 		wrath_cooldown = maxf(0,wrath_cooldown-delta)
+	if active:
 		shield = maxf(0,shield-delta)
 		for i in range(5):
 			cooldowns[i] = maxf(0,cooldowns[i]-delta)
