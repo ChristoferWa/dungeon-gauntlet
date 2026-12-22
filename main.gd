@@ -6,6 +6,8 @@ var attack_queue: Array[Dictionary] = []
 var attack_tween: Tween
 var home = Vector3(0,0,2)
 var room: Node3D
+var start_layer: CanvasLayer
+var version: String = str(ProjectSettings.get_setting("application/config/version","unknown"))
 var phase: String = "combat"
 var pending_side: int = 1
 var pending_destination: StringName = &"cave"
@@ -52,7 +54,7 @@ func _ready() -> void:
 		best = int(FileAccess.get_file_as_string(save_path))
 	build_room()
 	build_ui()
-	start_run()
+	show_start_screen()
 
 func material(color: Color, glow: bool = false) -> StandardMaterial3D:
 	var m = StandardMaterial3D.new()
@@ -188,6 +190,9 @@ func build_ui() -> void:
 	rewards.hide()
 
 func start_run() -> void:
+	if is_instance_valid(start_layer):
+		start_layer.queue_free()
+		start_layer = null
 	phase = "combat"
 	gear.clear()
 	gear_power = 0
@@ -354,7 +359,7 @@ func _process(delta: float) -> void:
 				game_over()
 		elif alive > 0 and enemy_timer<1.6:
 			status.text = "Incoming attack — interrupt or defend!"
-	hud.text = "DUNGEON GAUNTLET  v0.0.5\n%s  ·  Encounter %d  |  Best %d" % ["Hollow Caverns" if room.get("biome")==&"cave" else "Forgotten Crypt",wave,best]
+	hud.text = "DUNGEON GAUNTLET  v%s\n%s  ·  Encounter %d  |  Best %d" % [version,"Hollow Caverns" if room.get("biome")==&"cave" else "Forgotten Crypt",wave,best]
 	update_telegraphs()
 	gear_label.text = "Gear: %d equipped  |  +%d DMG  +%d HP" % [gear.size(),int(gear_power),int(gear_hp)]
 	health.max_value = max_hp
@@ -618,3 +623,34 @@ func equip_reward(i: int) -> void:
 
 func on_enemy_death_finished() -> void:
 	deaths_pending = maxi(0,deaths_pending-1)
+
+func show_start_screen() -> void:
+	active = false
+	phase = "menu"
+	start_layer = CanvasLayer.new()
+	start_layer.layer = 20
+	add_child(start_layer)
+	var background = ColorRect.new()
+	start_layer.add_child(background)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.color = Color("#10101a")
+	background.mouse_filter = Control.MOUSE_FILTER_STOP
+	var center = CenterContainer.new()
+	background.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var panel = VBoxContainer.new()
+	panel.custom_minimum_size.x = 340
+	panel.add_theme_constant_override("separation",18)
+	panel.theme = fantasy_theme()
+	center.add_child(panel)
+	for entry in [["DUNGEON GAUNTLET",28],["INTO THE DARKNESS",19],["VERSION v"+version,24],["Personal best: "+str(best),16]]:
+		var label = Label.new()
+		label.text = entry[0]
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.add_theme_font_size_override("font_size",entry[1])
+		panel.add_child(label)
+	var play = Button.new()
+	play.text = "START NEW RUN"
+	play.custom_minimum_size.y = 64
+	play.pressed.connect(start_run)
+	panel.add_child(play)
