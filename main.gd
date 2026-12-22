@@ -1,5 +1,11 @@
 extends Node3D
 
+const Actor = preload("res://character_actor.gd")
+var attack_busy: bool = false
+var attack_queue: Array[Dictionary] = []
+var attack_tween: Tween
+var home = Vector3(0,0,2)
+
 var hp: float = 100
 var max_hp: float = 100
 var power: float = 12
@@ -111,31 +117,10 @@ func build_room() -> void:
 	hero = character(false,false)
 	hero.position = Vector3(0,0,2)
 
-func character(skeleton: bool, boss: bool) -> Node3D:
-	var n = Node3D.new()
+func character(skeleton: bool, boss: bool, kind: String = "Skeleton") -> Node3D:
+	var n = Actor.new()
 	add_child(n)
-	var armor = Color("#d3c4a0") if skeleton else Color("#517da0")
-	var trim = Color("#855a3f") if skeleton else Color("#d2a35a")
-	for x in [-0.23,0.23]:
-		box(n,Vector3(0.35,0.34,0.5),Vector3(x,0.17,0),trim)
-		box(n,Vector3(0.23,0.58,0.25),Vector3(x,0.58,0),armor)
-	box(n,Vector3(0.7,0.72,0.44),Vector3(0,1.1,0),armor)
-	for x in [-0.49,0.49]:
-		ball(n,Vector3(x,1.32,0),Vector3(0.55,0.48,0.52),trim)
-		box(n,Vector3(0.23,0.55,0.25),Vector3(x,0.96,0),armor)
-	ball(n,Vector3(0,1.73,0),Vector3(0.65,0.67,0.6),Color("#e4d7b4") if skeleton else trim)
-	for x in [-0.13,0.13]:
-		ball(n,Vector3(x,1.77,0.27 if skeleton else -0.27),Vector3(0.12,0.12,0.08),Color("#ff6b46") if skeleton else Color("#81dcff"),true)
-	var sword = box(n,Vector3(0.15,1.15,0.12),Vector3(0.67,1.05,0),Color("#b9c9dd"))
-	sword.rotation.z = -0.35
-	box(n,Vector3(0.48,0.12,0.2),Vector3(0.5,0.63,0),trim)
-	if not skeleton:
-		box(n,Vector3(0.6,0.75,0.15),Vector3(-0.52,0.9,-0.22),trim)
-	if boss:
-		n.scale = Vector3.ONE*1.65
-		for x in [-0.25,0.0,0.25]:
-			box(n,Vector3(0.12,0.35,0.15),Vector3(x,2.15,0),Color("#e1b14d"))
-	detail_character(n,skeleton,boss)
+	n.setup("Warrior" if not skeleton else ("Bone King" if boss else kind))
 	return n
 
 func build_ui() -> void:
@@ -199,6 +184,7 @@ func start_run() -> void:
 	next_wave()
 
 func next_wave() -> void:
+	reset_attack()
 	for f in foes:
 		if is_instance_valid(f.node):
 			f.node.queue_free()
@@ -210,7 +196,7 @@ func next_wave() -> void:
 	var boss = wave % 10 == 0
 	var count = 1 if boss else mini(3,1+wave%3)
 	for i in range(count):
-		var n = character(true,boss)
+		var n = character(true,boss,["Skeleton","Necromancer","Guard"][i])
 		n.position = Vector3((i-(count-1)*0.5)*2.1,0,-2.1)
 		var life = (65.0+wave*11.0)*(3.0 if boss else 1.0)
 		foes.append({"node":n,"hp":life,"max":life,"name":"Bone King" if boss else ["Skeleton","Necromancer","Guard"][i]})
@@ -234,12 +220,13 @@ func select_target(i: int) -> void:
 	if i < foes.size() and foes[i].hp > 0:
 		selected = i
 
-func strike(i: int, amount: float) -> void:
+func apply_hit(i: int, amount: float) -> void:
 	if i >= foes.size() or foes[i].hp <= 0:
 		return
 	var f = foes[i]
 	f.hp = maxf(0,f.hp-amount)
-	var n: Node3D = f.node
+	var n = f.node
+	n.hit()
 	var flash = ball(self,n.position+Vector3(0,1.2,0),Vector3(0.8,0.8,0.8),Color("#ff9b43"),true)
 	var t = create_tween()
 	t.tween_property(flash,"scale",Vector3.ONE*0.05,0.25)
@@ -256,7 +243,7 @@ func strike(i: int, amount: float) -> void:
 	lt.tween_property(label,"position:y",label.position.y+0.8,0.65)
 	lt.tween_callback(label.queue_free)
 	if f.hp <= 0:
-		n.hide()
+		n.die()
 		for j in range(foes.size()):
 			if foes[j].hp>0:
 				selected=j
@@ -271,7 +258,7 @@ func use_ability(i: int) -> void:
 		rage = 0
 		pulse(hero.position,Color("#ff823a"),4.5)
 		for j in range(foes.size()):
-			strike(j,power*4)
+			queue_attack(j,power*4)
 		return
 	if cooldowns[i]>0:
 		return
@@ -280,7 +267,7 @@ func use_ability(i: int) -> void:
 		0:
 			pulse(hero.position,Color("#ffb651"),3.2)
 			for j in range(foes.size()):
-				strike(j,power*2)
+				queue_attack(j,power*2)
 		1:
 			shield = 4
 			pulse(hero.position,Color("#65cfff"),1.4)
@@ -290,36 +277,36 @@ func use_ability(i: int) -> void:
 				enemy_timer = 4
 				status.text = "Interrupted!"
 			pulse(foes[selected].node.position,Color("#8ce8ff"),1.3)
-			strike(selected,power)
+			queue_attack(selected,power)
 		3:
 			var f = foes[selected]
 			pulse(f.node.position,Color("#ff4359"),1.7)
-			strike(selected,power*(4 if f.hp/f.max<0.35 else 1.5))
+			queue_attack(selected,power*(4 if f.hp/f.max<0.35 else 1.5))
 
 func _process(delta: float) -> void:
 	elapsed += delta
-	if is_instance_valid(hero):
-		hero.position.y = sin(elapsed*3)*0.035
 	if active:
 		shield = maxf(0,shield-delta)
 		for i in range(4):
 			cooldowns[i] = maxf(0,cooldowns[i]-delta)
 		auto_timer -= delta
 		enemy_timer -= delta
-		if auto_timer<=0:
+		if auto_timer<=0 and not attack_busy and attack_queue.is_empty():
 			auto_timer = 0.9
-			strike(selected,power)
+			queue_attack(selected,power)
 			rage = minf(100,rage+8)
-			var tween = create_tween()
-			tween.tween_property(hero,"position:z",1.65,0.1)
-			tween.tween_property(hero,"position:z",2.0,0.15)
 		var alive = 0
 		for f in foes:
 			if f.hp>0:
 				alive += 1
-		if alive == 0:
+		if alive == 0 and not attack_busy:
 			finish_wave()
-		elif enemy_timer<=0:
+		elif alive > 0 and enemy_timer<=0:
+			for f in foes:
+				if f.hp>0:
+					f.node.attack()
+			hero.call("hit")
+			impact_sparks(hero.position+Vector3(0,1.1,0),Color("#ff6262"),8)
 			hp -= (5+wave*1.3)*alive*(0.25 if shield>0 else 1.0)
 			enemy_timer = 3.5
 			if hp<=0:
@@ -327,7 +314,7 @@ func _process(delta: float) -> void:
 				game_over()
 		elif enemy_timer<1.6:
 			status.text = "ENEMY CAST: %.1fs — Pummel!" % enemy_timer
-	hud.text = "DUNGEON GAUNTLET  v0.0.3\nEncounter %d  |  Best %d" % [wave,best]
+	hud.text = "DUNGEON GAUNTLET  v0.0.4\nEncounter %d  |  Best %d" % [wave,best]
 	health.max_value = max_hp
 	health.value = hp
 	for i in range(target_buttons.size()):
@@ -383,6 +370,7 @@ func reward(i: int) -> void:
 
 func game_over() -> void:
 	active = false
+	reset_attack()
 	status.text = "GAME OVER — Cleared %d encounters" % (wave-1)
 	clear_rewards()
 	var b = Button.new()
@@ -489,3 +477,61 @@ func pulse(pos: Vector3, color: Color, radius: float) -> void:
 	var tween = create_tween()
 	tween.tween_property(ring,"scale",Vector3(radius,0.15,radius),0.35)
 	tween.tween_callback(ring.queue_free)
+
+func reset_attack() -> void:
+	if attack_tween and attack_tween.is_running():
+		attack_tween.kill()
+	attack_queue.clear()
+	attack_busy = false
+	hero.position = home
+	hero.rotation.y = PI
+
+func queue_attack(i: int, damage: float) -> void:
+	if not active or i >= foes.size() or foes[i].hp <= 0:
+		return
+	attack_queue.append({"index":i,"damage":damage})
+	play_next_attack()
+
+func play_next_attack() -> void:
+	if attack_busy or not active:
+		return
+	while not attack_queue.is_empty():
+		var request: Dictionary = attack_queue.pop_front()
+		var i: int = request.index
+		if i >= foes.size() or foes[i].hp <= 0:
+			continue
+		var target: Node3D = foes[i].node
+		var direction: Vector3 = (target.position-home).normalized()
+		var contact: Vector3 = target.position-direction*(1.1 if target.scale.x<1.5 else 1.6)
+		attack_busy = true
+		hero.rotation.y = atan2(direction.x,direction.z)
+		attack_tween = create_tween()
+		attack_tween.tween_property(hero,"position",contact,0.19).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		attack_tween.tween_callback(func(): hero.call("attack"))
+		attack_tween.tween_interval(0.20)
+		attack_tween.tween_callback(resolve_contact.bind(i,float(request.damage)))
+		attack_tween.tween_interval(0.06)
+		attack_tween.tween_property(hero,"position",home,0.20)
+		attack_tween.tween_callback(end_attack)
+		return
+
+func resolve_contact(i: int, damage: float) -> void:
+	if not active or i >= foes.size() or foes[i].hp<=0:
+		return
+	var target: Node3D = foes[i].node
+	var center: Vector3 = target.position+Vector3(0,1.25,0)
+	var direction: Vector3 = (target.position-hero.position).normalized()
+	var sideways: Vector3 = Vector3(-direction.z,0,direction.x)
+	for k in range(9):
+		var angle = -1.15+float(k)*0.28
+		var p = center + sideways*sin(angle)*0.95 - direction*cos(angle)*0.45
+		var streak = ball(self,p,Vector3(0.30,0.10,0.20),Color("#ffe6a5"),true)
+		var t = create_tween()
+		t.tween_property(streak,"scale",Vector3.ONE*0.01,0.19)
+		t.tween_callback(streak.queue_free)
+	apply_hit(i,damage)
+
+func end_attack() -> void:
+	attack_busy = false
+	hero.rotation.y = PI
+	play_next_attack()
