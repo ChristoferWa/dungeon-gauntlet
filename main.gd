@@ -31,6 +31,7 @@ var power: float = 12
 var wave: int = 0
 var best: int = 0
 var rage: float = 0
+var wrath_cooldown: float = 0
 var shield: float = 0
 var auto_timer: float = 0
 const SFX = preload("res://ui/combat_audio.gd")
@@ -228,6 +229,7 @@ func start_run() -> void:
 	max_hp = 100
 	power = 12
 	rage = 0
+	wrath_cooldown = 0
 	wave = 0
 	next_wave()
 
@@ -334,17 +336,18 @@ func use_ability(i: int) -> void:
 	if not active:
 		return
 	if i == 4:
-		if rage < 100:
+		if rage < 100 or wrath_cooldown > 0:
 			return
 		rage = 0
+		wrath_cooldown = 25.0
 		VFX.burst(self,hero.position,Color("#ffb338"),2.8,18)
 		for j in range(foes.size()):
-			queue_attack(j,power*4,4)
+			queue_attack(j,power*2.5,4)
 		return
 	var cd_index: int = 4 if i==5 else i
 	if cooldowns[cd_index]>0:
 		return
-	cooldowns[cd_index] = [4.0,9.0,7.0,7.0,12.0][cd_index]
+	cooldowns[cd_index] = [9.0,9.0,7.0,7.0,12.0][cd_index]
 	match i:
 		0:
 			VFX.burst(self,hero.position,Color("#ffc36b"),1.9,10)
@@ -371,6 +374,7 @@ func use_ability(i: int) -> void:
 func _process(delta: float) -> void:
 	elapsed += delta
 	if active:
+		wrath_cooldown = maxf(0,wrath_cooldown-delta)
 		shield = maxf(0,shield-delta)
 		for i in range(5):
 			cooldowns[i] = maxf(0,cooldowns[i]-delta)
@@ -400,8 +404,8 @@ func _process(delta: float) -> void:
 	for i in range(6):
 		var name_text = ["Cleave","Block","Pummel","Execute","Wrath","Slam"][i]
 		var cd_index: int = 4 if i==5 else i
-		buttons[i].disabled = not active or (rage<100 if i==4 else cooldowns[cd_index]>0)
-		buttons[i].text = name_text+"\n"+("%d%%"%int(rage) if i==4 else ("%.1fs"%cooldowns[cd_index] if cooldowns[cd_index]>0 else "Ready"))
+		buttons[i].disabled = not active or ((rage<100 or wrath_cooldown>0) if i==4 else cooldowns[cd_index]>0)
+		buttons[i].text = name_text+"\n"+(("%.1fs"%wrath_cooldown if wrath_cooldown>0 else "%d%%"%int(rage)) if i==4 else ("%.1fs"%cooldowns[cd_index] if cooldowns[cd_index]>0 else "Ready"))
 
 func clear_rewards() -> void:
 	for child in rewards.get_children():
