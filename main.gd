@@ -1,6 +1,7 @@
 extends Node3D
 
 const Actor = preload("res://character_actor.gd")
+const VFX = preload("res://ui/combat_vfx.gd")
 var attack_busy: bool = false
 var attack_queue: Array[Dictionary] = []
 var attack_tween: Tween
@@ -112,6 +113,10 @@ func character(skeleton: bool, boss: bool, kind: String = "Skeleton") -> Node3D:
 	var n = Actor.new()
 	add_child(n)
 	n.setup("Warrior" if not skeleton else kind)
+	if not skeleton:
+		n.scale = Vector3(0.84,1.14,0.87)
+	elif kind not in ["Flesh Hound","Broodmother"]:
+		n.scale = n.scale * Vector3(0.88,1.10,0.88)
 	return n
 
 func build_ui() -> void:
@@ -153,7 +158,7 @@ func build_ui() -> void:
 	var bottom = VBoxContainer.new()
 	root.add_child(bottom)
 	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom.offset_top = -208
+	bottom.offset_top = -220
 	bottom.offset_left = 10
 	bottom.offset_right = -10
 	bottom.offset_bottom = -8
@@ -171,7 +176,19 @@ func build_ui() -> void:
 	for i in range(5):
 		var b = Button.new()
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0,86)
+		b.custom_minimum_size = Vector2(0,96)
+		b.add_theme_constant_override("icon_max_width",58)
+		for state in ["normal","hover","pressed","disabled","focus"]:
+			var tile = StyleBoxFlat.new()
+			tile.bg_color = Color("#171923") if state != "pressed" else Color("#44344a")
+			tile.border_color = ability_colors[i].darkened(0.45) if state == "disabled" else ability_colors[i].darkened(0.12)
+			tile.set_border_width_all(2)
+			tile.set_corner_radius_all(9)
+			tile.content_margin_top = 5
+			tile.content_margin_bottom = 5
+			tile.content_margin_left = 2
+			tile.content_margin_right = 2
+			b.add_theme_stylebox_override(state,tile)
 		b.add_theme_font_size_override("font_size",13)
 		b.icon = preload("res://ui/ability_icons.gd").make_icon(i)
 		b.expand_icon = true
@@ -301,32 +318,32 @@ func use_ability(i: int) -> void:
 		if rage < 100:
 			return
 		rage = 0
-		pulse(hero.position,Color("#ff823a"),4.5)
+		VFX.burst(self,hero.position,Color("#ffb338"),2.8,18)
 		for j in range(foes.size()):
-			queue_attack(j,power*4)
+			queue_attack(j,power*4,4)
 		return
 	if cooldowns[i]>0:
 		return
 	cooldowns[i] = [4.0,12.0,7.0,7.0][i]
 	match i:
 		0:
-			pulse(hero.position,Color("#ffb651"),3.2)
+			VFX.burst(self,hero.position,Color("#ffc36b"),1.9,10)
 			for j in range(foes.size()):
-				queue_attack(j,power*2)
+				queue_attack(j,power*2,0)
 		1:
 			shield = 4
-			pulse(hero.position,Color("#65cfff"),1.4)
+			VFX.guard(self,hero)
 			status.text = "Shield Wall!"
 		2:
 			if enemy_timer<1.6:
 				enemy_timer = 4
 				status.text = "Interrupted!"
 			pulse(foes[selected].node.position,Color("#8ce8ff"),1.3)
-			queue_attack(selected,power)
+			queue_attack(selected,power,2)
 		3:
 			var f = foes[selected]
 			pulse(f.node.position,Color("#ff4359"),1.7)
-			queue_attack(selected,power*(4 if f.hp/f.max<0.35 else 1.5))
+			queue_attack(selected,power*(4 if f.hp/f.max<0.35 else 1.5),3)
 
 func _process(delta: float) -> void:
 	elapsed += delta
@@ -421,12 +438,14 @@ func reward(i: int) -> void:
 		phase = "chest"
 		status.text = "Boss treasure — tap the chest"
 		room.call("show_chest")
-	elif wave % 3 == 0:
+	elif randf() < 0.45:
 		phase = "path"
 		status.text = "Choose your path"
 		room.call("show_paths")
 	else:
-		begin_travel(1,room.get("biome"))
+		phase = "path"
+		status.text = "One tunnel ahead"
+		room.call("show_paths",1 if randf()<0.5 else -1)
 
 func game_over() -> void:
 	active = false
@@ -486,10 +505,10 @@ func reset_attack() -> void:
 	hero.position = home
 	hero.rotation.y = PI
 
-func queue_attack(i: int, damage: float) -> void:
+func queue_attack(i: int, damage: float, effect: int = -1) -> void:
 	if not active or i >= foes.size() or foes[i].hp <= 0:
 		return
-	attack_queue.append({"index":i,"damage":damage})
+	attack_queue.append({"index":i,"damage":damage,"effect":effect})
 	play_next_attack()
 
 func play_next_attack() -> void:
@@ -512,14 +531,14 @@ func play_next_attack() -> void:
 			hero.call("idle")
 			hero.call("attack"))
 		attack_tween.tween_interval(0.20)
-		attack_tween.tween_callback(resolve_contact.bind(i,float(request.damage)))
+		attack_tween.tween_callback(resolve_contact.bind(i,float(request.damage),int(request.effect)))
 		attack_tween.tween_interval(0.06)
 		attack_tween.tween_callback(func(): hero.call("run"))
 		attack_tween.tween_property(hero,"position",home,0.20)
 		attack_tween.tween_callback(end_attack)
 		return
 
-func resolve_contact(i: int, damage: float) -> void:
+func resolve_contact(i: int, damage: float, effect: int = -1) -> void:
 	if not active or i >= foes.size() or foes[i].hp<=0:
 		return
 	var target: Node3D = foes[i].node
@@ -533,6 +552,7 @@ func resolve_contact(i: int, damage: float) -> void:
 		var t = create_tween()
 		t.tween_property(streak,"scale",Vector3.ONE*0.01,0.19)
 		t.tween_callback(streak.queue_free)
+	VFX.strike(self,hero.position,target.position,effect)
 	apply_hit(i,damage)
 
 func end_attack() -> void:
