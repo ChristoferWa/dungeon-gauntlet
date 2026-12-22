@@ -21,7 +21,7 @@ var cast_bars: Array[Label3D] = []
 var cast_warning: Label
 var gear_label: Label
 var cast_progress: ProgressBar
-var ability_colors = [Color("#f18a4d"),Color("#55b9ff"),Color("#d4ac69"),Color("#e35b69"),Color("#f3cf65")]
+var ability_colors = [Color("#f18a4d"),Color("#55b9ff"),Color("#d4ac69"),Color("#e35b69"),Color("#f3cf65"),Color("#98bfff")]
 const GEAR = [{"slot":"weapon","id":"cleaver","name":"Bone Cleaver","damage":8,"health":0},{"slot":"weapon","id":"eclipse","name":"Runic Greatsword","damage":14,"health":0},{"slot":"helmet","id":"barbute","name":"Iron Helm","damage":0,"health":20},{"slot":"helmet","id":"horns","name":"Horned War Helm","damage":2,"health":32},{"slot":"shoulders","id":"spikes","name":"Iron Pauldrons","damage":2,"health":15},{"slot":"shoulders","id":"wings","name":"Boneguard Shoulders","damage":4,"health":24}]
 
 
@@ -31,10 +31,13 @@ var power: float = 12
 var wave: int = 0
 var best: int = 0
 var rage: float = 0
+var wrath_cooldown: float = 0
 var shield: float = 0
 var auto_timer: float = 0
-var enemy_timer: float = 3
-var cooldowns: Array[float] = [0.0,0.0,0.0,0.0]
+const SFX = preload("res://ui/combat_audio.gd")
+var audio: Node
+var target_progress: Array[ProgressBar] = []
+var cooldowns: Array[float] = [0.0,0.0,0.0,0.0,0.0]
 var foes: Array[Dictionary] = []
 var selected: int = 0
 var active: bool = false
@@ -53,6 +56,8 @@ var save_path = "user://record.save"
 func _ready() -> void:
 	if FileAccess.file_exists(save_path):
 		best = int(FileAccess.get_file_as_string(save_path))
+	audio = SFX.new()
+	add_child(audio)
 	build_room()
 	build_ui()
 	show_start_screen()
@@ -173,7 +178,7 @@ func build_ui() -> void:
 	bottom.add_child(gear_label)
 	var row = HBoxContainer.new()
 	bottom.add_child(row)
-	for i in range(5):
+	for i in range(6):
 		var b = Button.new()
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.custom_minimum_size = Vector2(0,96)
@@ -189,8 +194,8 @@ func build_ui() -> void:
 			tile.content_margin_left = 2
 			tile.content_margin_right = 2
 			b.add_theme_stylebox_override(state,tile)
-		b.add_theme_font_size_override("font_size",13)
-		b.icon = preload("res://ui/ability_icons.gd").make_icon(i)
+		b.add_theme_font_size_override("font_size",11)
+		b.icon = preload("res://ui/ability_icons.gd").make_icon(1 if i==5 else i)
 		b.expand_icon = true
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
@@ -224,6 +229,7 @@ func start_run() -> void:
 	max_hp = 100
 	power = 12
 	rage = 0
+	wrath_cooldown = 0
 	wave = 0
 	next_wave()
 
@@ -237,9 +243,10 @@ func next_wave() -> void:
 		if is_instance_valid(f.node):
 			f.node.queue_free()
 	foes.clear()
-	for b in target_buttons:
-		b.queue_free()
+	for child in targets.get_children():
+		child.queue_free()
 	target_buttons.clear()
+	target_progress.clear()
 	wave += 1
 	var boss = wave % 10 == 0
 	var count = 1 if boss else mini(3,1+wave%3)
@@ -259,18 +266,31 @@ func next_wave() -> void:
 		marker.hide()
 		cast_bars.append(marker)
 		var life = (65.0+wave*11.0)*(3.0 if boss else 1.0)
-		foes.append({"node":n,"hp":life,"max":life,"name":kind})
+		var magic: bool = kind in ["Grave Hexer","Bone King"]
+		var period: float = 4.8 if magic else (2.9 if kind=="Flesh Hound" else 3.8)
+		foes.append({"node":n,"hp":life,"max":life,"name":kind,"magic":magic,"period":period,"timer":randf_range(1.9,3.8)+i*.45,"warned":false})
 		var b = Button.new()
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.custom_minimum_size.y = 42
 		b.add_theme_font_size_override("font_size",13)
 		b.pressed.connect(select_target.bind(i))
-		targets.add_child(b)
+		var column = VBoxContainer.new()
+		column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		targets.add_child(column)
+		column.add_child(b)
+		var bar = ProgressBar.new()
+		bar.max_value = 1.0
+		bar.show_percentage = false
+		bar.custom_minimum_size.y = 8
+		var fill = StyleBoxFlat.new()
+		fill.bg_color = Color("#b58aff") if magic else Color("#ffad55")
+		bar.add_theme_stylebox_override("fill",fill)
+		column.add_child(bar)
+		target_progress.append(bar)
 		target_buttons.append(b)
 	selected = 0
-	cooldowns = [0.0,0.0,0.0,0.0]
+	cooldowns = [0.0,0.0,0.0,0.0,0.0]
 	shield = 0
-	enemy_timer = 3
 	auto_timer = 0.7
 	active = true
 	status.text = "Tap a target. Watch for the danger warning."
@@ -305,6 +325,7 @@ func apply_hit(i: int, amount: float) -> void:
 	if f.hp <= 0:
 		deaths_pending += 1
 		n.death_finished.connect(on_enemy_death_finished,CONNECT_ONE_SHOT)
+		audio.play_sound("death")
 		n.die()
 		for j in range(foes.size()):
 			if foes[j].hp>0:
@@ -315,16 +336,18 @@ func use_ability(i: int) -> void:
 	if not active:
 		return
 	if i == 4:
-		if rage < 100:
+		if rage < 100 or wrath_cooldown > 0:
 			return
 		rage = 0
+		wrath_cooldown = 25.0
 		VFX.burst(self,hero.position,Color("#ffb338"),2.8,18)
 		for j in range(foes.size()):
-			queue_attack(j,power*4,4)
+			queue_attack(j,power*2.5,4)
 		return
-	if cooldowns[i]>0:
+	var cd_index: int = 4 if i==5 else i
+	if cooldowns[cd_index]>0:
 		return
-	cooldowns[i] = [4.0,12.0,7.0,7.0][i]
+	cooldowns[cd_index] = [9.0,9.0,7.0,7.0,12.0][cd_index]
 	match i:
 		0:
 			VFX.burst(self,hero.position,Color("#ffc36b"),1.9,10)
@@ -333,11 +356,10 @@ func use_ability(i: int) -> void:
 		1:
 			shield = 4
 			VFX.guard(self,hero)
-			status.text = "Shield Wall!"
+			status.text = "Shield Block!"
+			audio.play_sound("block")
 		2:
-			if enemy_timer<1.6:
-				enemy_timer = 4
-				status.text = "Interrupted!"
+			interrupt_target()
 			pulse(foes[selected].node.position,Color("#8ce8ff"),1.3)
 			queue_attack(selected,power,2)
 		3:
@@ -345,14 +367,19 @@ func use_ability(i: int) -> void:
 			pulse(f.node.position,Color("#ff4359"),1.7)
 			queue_attack(selected,power*(4 if f.hp/f.max<0.35 else 1.5),3)
 
+		5:
+			interrupt_target()
+			queue_attack(selected,power*1.5,5)
+
 func _process(delta: float) -> void:
 	elapsed += delta
+	if phase != "menu" and phase != "dead":
+		wrath_cooldown = maxf(0,wrath_cooldown-delta)
 	if active:
 		shield = maxf(0,shield-delta)
-		for i in range(4):
+		for i in range(5):
 			cooldowns[i] = maxf(0,cooldowns[i]-delta)
 		auto_timer -= delta
-		enemy_timer -= delta
 		if auto_timer<=0 and not attack_busy and attack_queue.is_empty():
 			auto_timer = 0.9
 			queue_attack(selected,power)
@@ -363,19 +390,9 @@ func _process(delta: float) -> void:
 				alive += 1
 		if alive == 0 and not attack_busy and deaths_pending == 0:
 			finish_wave()
-		elif alive > 0 and enemy_timer<=0:
-			for f in foes:
-				if f.hp>0:
-					f.node.attack()
-			hero.call("hit")
-			impact_sparks(hero.position+Vector3(0,1.1,0),Color("#ff6262"),8)
-			hp -= (5+wave*1.3)*alive*(0.25 if shield>0 else 1.0)
-			enemy_timer = 3.5
-			if hp<=0:
-				hp = 0
-				game_over()
-		elif alive > 0 and enemy_timer<1.6:
-			status.text = "Incoming attack — interrupt or defend!"
+		elif alive > 0:
+			update_enemy_attacks(delta)
+
 	hud.text = "DUNGEON GAUNTLET  v%s\n%s  ·  Encounter %d  |  Best %d" % [version,"Hollow Caverns" if room.get("biome")==&"cave" else "Forgotten Crypt",wave,best]
 	update_telegraphs()
 	gear_label.text = "Gear: %d equipped  |  +%d DMG  +%d HP" % [gear.size(),int(gear_power),int(gear_hp)]
@@ -385,10 +402,11 @@ func _process(delta: float) -> void:
 		var f = foes[i]
 		target_buttons[i].text = ("%s\n%s %d HP" % [f.name,"▶" if i==selected else "",int(f.hp)])
 		target_buttons[i].disabled = f.hp<=0 or not active
-	for i in range(5):
-		var name_text = ["Cleave","Shield","Pummel","Execute","Wrath"][i]
-		buttons[i].disabled = not active or (rage<100 if i==4 else cooldowns[i]>0)
-		buttons[i].text = name_text+"\n"+("%d%%"%int(rage) if i==4 else ("%.1fs"%cooldowns[i] if cooldowns[i]>0 else "Ready"))
+	for i in range(6):
+		var name_text = ["Cleave","Block","Pummel","Execute","Wrath","Slam"][i]
+		var cd_index: int = 4 if i==5 else i
+		buttons[i].disabled = not active or ((rage<100 or wrath_cooldown>0) if i==4 else cooldowns[cd_index]>0)
+		buttons[i].text = name_text+"\n"+(("%.1fs"%wrath_cooldown if wrath_cooldown>0 else "%d%%"%int(rage)) if i==4 else ("%.1fs"%cooldowns[cd_index] if cooldowns[cd_index]>0 else "Ready"))
 
 func clear_rewards() -> void:
 	for child in rewards.get_children():
@@ -552,7 +570,8 @@ func resolve_contact(i: int, damage: float, effect: int = -1) -> void:
 		var t = create_tween()
 		t.tween_property(streak,"scale",Vector3.ONE*0.01,0.19)
 		t.tween_callback(streak.queue_free)
-	VFX.strike(self,hero.position,target.position,effect)
+	VFX.strike(self,hero.position,target.position,2 if effect==5 else effect)
+	audio.play_sound(["cleave","block","pummel","execute","wrath","slam"][effect] if effect>=0 else "hit")
 	apply_hit(i,damage)
 
 func end_attack() -> void:
@@ -561,21 +580,59 @@ func end_attack() -> void:
 	hero.rotation.y = PI
 	play_next_attack()
 
+func interrupt_target() -> void:
+	if selected >= foes.size():
+		return
+	var f: Dictionary = foes[selected]
+	if f.hp > 0 and f.magic and f.timer <= 1.8:
+		f.timer = f.period + 0.8
+		f.warned = false
+		status.text = "Interrupted: " + f.name
+		audio.play_sound("interrupt")
+
+func update_enemy_attacks(delta: float) -> void:
+	for f in foes:
+		if f.hp <= 0:
+			continue
+		f.timer -= delta
+		if f.timer <= 1.8 and not f.warned:
+			f.warned = true
+			audio.play_sound("cast" if f.magic else "warning")
+		if f.timer > 0:
+			continue
+		f.timer = f.period + randf_range(-.25,.25)
+		f.warned = false
+		f.node.attack()
+		var blocked: bool = not f.magic and shield > 0
+		var damage: float = (5.0+wave*1.3)*(1.55 if f.magic else 1.0)
+		if blocked:
+			damage *= .2
+		hp = maxf(0,hp-damage)
+		hero.call("hit")
+		impact_sparks(hero.position+Vector3.UP,Color("#8fdfff") if blocked else Color("#bd83ff") if f.magic else Color("#ff6262"),8)
+		audio.play_sound("block" if blocked else "magic" if f.magic else "hit")
+		status.text = "Blocked!" if blocked else f.name + " hit you"
+		if hp <= 0:
+			game_over()
+			return
+
 func update_telegraphs() -> void:
-	var warning = active and enemy_timer > 0 and enemy_timer < 1.6
-	cast_warning.visible = warning
-	cast_progress.visible = warning
-	if warning:
-		cast_warning.text = "⚠ DANGER — PUMMEL / SHIELD"
-		cast_progress.value = clampf(1.0-enemy_timer/1.6,0.0,1.0)
+	cast_warning.hide()
+	cast_progress.hide()
 	for i in range(cast_bars.size()):
+		var f: Dictionary = foes[i]
 		var marker = cast_bars[i]
-		var show_warning = warning and foes[i].hp > 0
-		marker.visible = show_warning
-		if show_warning:
-			marker.text = "!" if enemy_timer > 0.6 else "!!"
-			marker.modulate = Color("#ffb44d").lerp(Color("#ff3939"),cast_progress.value)
+		var warning: bool = active and f.hp > 0 and f.timer <= 1.8
+		marker.visible = warning
+		target_progress[i].visible = active and f.hp > 0
+		target_progress[i].value = clampf(1.0-f.timer/float(f.period),0.0,1.0)
+		if warning:
+			marker.text = "CAST !" if f.magic else "HIT !"
+			marker.modulate = Color("#c59aff") if f.magic else Color("#ffad55")
 			marker.scale = Vector3.ONE*(1.0+sin(elapsed*15.0)*0.12)
+			if i == selected:
+				cast_warning.show()
+				cast_warning.text = "PUMMEL / SLAM" if f.magic else "SHIELD BLOCK"
 
 func on_path_selected(side: int) -> void:
 	if phase != "path":
@@ -604,6 +661,7 @@ func begin_travel(side: int, destination: StringName) -> void:
 func show_gear_rewards() -> void:
 	if phase != "chest":
 		return
+	audio.play_sound("loot")
 	phase = "gear"
 	status.text = "Choose a piece of equipment"
 	clear_rewards()
@@ -631,6 +689,7 @@ func equip_reward(i: int) -> void:
 	var previous: Dictionary = gear.get(item.slot,{})
 	var delta_damage: float = float(item.damage)-float(previous.get("damage",0))
 	var delta_health: float = float(item.health)-float(previous.get("health",0))
+	audio.play_sound("loot")
 	gear[item.slot] = item
 	power += delta_damage
 	max_hp += delta_health
