@@ -5,6 +5,22 @@ var attack_busy: bool = false
 var attack_queue: Array[Dictionary] = []
 var attack_tween: Tween
 var home = Vector3(0,0,2)
+var room: Node3D
+var phase: String = "combat"
+var pending_side: int = 1
+var pending_destination: StringName = &"cave"
+var loot_offer: Array[int] = []
+var gear: Dictionary = {}
+var deaths_pending: int = 0
+var gear_power: float = 0
+var gear_hp: float = 0
+var cast_bars: Array[Label3D] = []
+var cast_warning: Label
+var gear_label: Label
+var cast_progress: ProgressBar
+var ability_colors = [Color("#f18a4d"),Color("#55b9ff"),Color("#d4ac69"),Color("#e35b69"),Color("#f3cf65")]
+const GEAR = [{"slot":"weapon","id":"cleaver","name":"Bone Cleaver","damage":8,"health":0},{"slot":"weapon","id":"eclipse","name":"Runic Greatsword","damage":14,"health":0},{"slot":"helmet","id":"barbute","name":"Iron Helm","damage":0,"health":20},{"slot":"helmet","id":"horns","name":"Horned War Helm","damage":2,"health":32},{"slot":"shoulders","id":"spikes","name":"Iron Pauldrons","damage":2,"health":15},{"slot":"shoulders","id":"wings","name":"Boneguard Shoulders","damage":4,"health":24}]
+
 
 var hp: float = 100
 var max_hp: float = 100
@@ -79,48 +95,21 @@ func light_at(pos: Vector3, color: Color, energy: float) -> void:
 	l.omni_range = 6
 
 func build_room() -> void:
-	var env = WorldEnvironment.new()
-	var e = Environment.new()
-	e.background_mode = Environment.BG_COLOR
-	e.background_color = Color("#171522")
-	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	e.ambient_light_color = Color("#9396c9")
-	e.ambient_light_energy = 0.48
-	env.environment = e
-	add_child(env)
-	for x in range(-4,5):
-		for z in range(-5,5):
-			var c = Color("#343444").lightened(randf_range(-0.06,0.09))
-			box(self, Vector3(0.98,0.22,0.98), Vector3(x,-0.16,z),c)
-	for x in [-4.5,4.5]:
-		for z in range(-5,4):
-			for y in range(3):
-				box(self,Vector3(0.8,0.85,0.98),Vector3(x,y*0.9+0.35,z),Color("#444052").darkened(randf()*0.16))
-		for z in [-3.5,1.0]:
-			box(self,Vector3(0.35,0.85,0.35),Vector3(x*0.9,1.7,z),Color("#765130"))
-			ball(self,Vector3(x*0.9,2.25,z),Vector3(0.35,0.65,0.35),Color("#ff9a42"),true)
-			light_at(Vector3(x*0.82,2.3,z),Color("#ff9c4a"),2.4)
-	for x in range(-4,5):
-		for y in range(4):
-			if abs(x)>1 or y>2:
-				box(self,Vector3(0.97,0.85,0.8),Vector3(x,y*0.9+0.35,-5.3),Color("#484353"))
-	box(self,Vector3(2.5,0.04,3.8),Vector3(0,0,-0.7),Color("#503247"))
-	light_at(Vector3(0,3,-3),Color("#a69aff"),3)
-	camera = Camera3D.new()
-	add_child(camera)
-	camera.position = Vector3(0,9,10)
-	camera.look_at(Vector3(0,0.5,-0.6))
-	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 12
-	camera.current = true
-	decorate_room()
+	room = preload("res://environments/dungeon.tscn").instantiate()
+	add_child(room)
+	camera = room.get("camera")
+	home = room.call("hero_spawn")
 	hero = character(false,false)
-	hero.position = Vector3(0,0,2)
+	hero.position = home
+	room.call("add_shadow",hero)
+	room.connect("path_selected",on_path_selected)
+	room.connect("encounter_ready",next_wave)
+	room.connect("chest_opened",show_gear_rewards)
 
 func character(skeleton: bool, boss: bool, kind: String = "Skeleton") -> Node3D:
 	var n = Actor.new()
 	add_child(n)
-	n.setup("Warrior" if not skeleton else ("Bone King" if boss else kind))
+	n.setup("Warrior" if not skeleton else kind)
 	return n
 
 func build_ui() -> void:
@@ -145,10 +134,24 @@ func build_ui() -> void:
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	status.add_theme_font_size_override("font_size",17)
 	top.add_child(status)
+	cast_warning = Label.new()
+	cast_warning.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cast_warning.add_theme_color_override("font_color",Color("#ff956b"))
+	top.add_child(cast_warning)
+	cast_progress = ProgressBar.new()
+	cast_progress.max_value = 1.0
+	cast_progress.show_percentage = false
+	cast_progress.custom_minimum_size.y = 12
+	var cast_fill = StyleBoxFlat.new()
+	cast_fill.bg_color = Color("#f57539")
+	cast_progress.add_theme_stylebox_override("fill",cast_fill)
+	top.add_child(cast_progress)
+	cast_warning.hide()
+	cast_progress.hide()
 	var bottom = VBoxContainer.new()
 	root.add_child(bottom)
 	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom.offset_top = -190
+	bottom.offset_top = -208
 	bottom.offset_left = 10
 	bottom.offset_right = -10
 	bottom.offset_bottom = -8
@@ -157,13 +160,22 @@ func build_ui() -> void:
 	health = ProgressBar.new()
 	health.custom_minimum_size.y = 25
 	bottom.add_child(health)
+	gear_label = Label.new()
+	gear_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	gear_label.add_theme_font_size_override("font_size",12)
+	bottom.add_child(gear_label)
 	var row = HBoxContainer.new()
 	bottom.add_child(row)
 	for i in range(5):
 		var b = Button.new()
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0,68)
+		b.custom_minimum_size = Vector2(0,86)
 		b.add_theme_font_size_override("font_size",13)
+		b.icon = preload("res://ui/ability_icons.gd").make_icon(i)
+		b.expand_icon = true
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		b.add_theme_color_override("font_color",ability_colors[i])
 		b.pressed.connect(use_ability.bind(i))
 		row.add_child(b)
 		buttons.append(b)
@@ -176,6 +188,16 @@ func build_ui() -> void:
 	rewards.hide()
 
 func start_run() -> void:
+	phase = "combat"
+	gear.clear()
+	gear_power = 0
+	gear_hp = 0
+	if is_instance_valid(hero):
+		hero.free()
+	hero = character(false,false)
+	hero.position = home
+	room.call("add_shadow",hero)
+	room.call("load_biome",&"cave")
 	hp = 100
 	max_hp = 100
 	power = 12
@@ -184,7 +206,11 @@ func start_run() -> void:
 	next_wave()
 
 func next_wave() -> void:
+	phase = "combat"
 	reset_attack()
+	deaths_pending = 0
+	hero.call("idle")
+	cast_bars.clear()
 	for f in foes:
 		if is_instance_valid(f.node):
 			f.node.queue_free()
@@ -196,10 +222,22 @@ func next_wave() -> void:
 	var boss = wave % 10 == 0
 	var count = 1 if boss else mini(3,1+wave%3)
 	for i in range(count):
-		var n = character(true,boss,["Skeleton","Necromancer","Guard"][i])
-		n.position = Vector3((i-(count-1)*0.5)*2.1,0,-2.1)
+		var kinds = ["Bonecrawler","Flesh Hound","Grave Hexer"] if room.get("biome")==&"cave" else ["Crypt Guard","Grave Hexer","Bonecrawler"]
+		var kind: String = ("Broodmother" if room.get("biome")==&"cave" else "Bone King") if boss else kinds[(i+wave-1)%3]
+		var n = character(true,boss,kind)
+		n.position = room.call("enemy_spawns",count)[i]
+		room.call("add_shadow",n)
+		var marker = Label3D.new()
+		n.add_child(marker)
+		marker.position = Vector3(0,2.4,0)
+		marker.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		marker.font_size = 42
+		marker.outline_size = 12
+		marker.modulate = Color("#ff925c")
+		marker.hide()
+		cast_bars.append(marker)
 		var life = (65.0+wave*11.0)*(3.0 if boss else 1.0)
-		foes.append({"node":n,"hp":life,"max":life,"name":"Bone King" if boss else ["Skeleton","Necromancer","Guard"][i]})
+		foes.append({"node":n,"hp":life,"max":life,"name":kind})
 		var b = Button.new()
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.custom_minimum_size.y = 42
@@ -213,7 +251,7 @@ func next_wave() -> void:
 	enemy_timer = 3
 	auto_timer = 0.7
 	active = true
-	status.text = "Tap a target. Stop the enemy cast with Pummel."
+	status.text = "Tap a target. Watch for the danger warning."
 	rewards.hide()
 
 func select_target(i: int) -> void:
@@ -243,6 +281,8 @@ func apply_hit(i: int, amount: float) -> void:
 	lt.tween_property(label,"position:y",label.position.y+0.8,0.65)
 	lt.tween_callback(label.queue_free)
 	if f.hp <= 0:
+		deaths_pending += 1
+		n.death_finished.connect(on_enemy_death_finished,CONNECT_ONE_SHOT)
 		n.die()
 		for j in range(foes.size()):
 			if foes[j].hp>0:
@@ -299,7 +339,7 @@ func _process(delta: float) -> void:
 		for f in foes:
 			if f.hp>0:
 				alive += 1
-		if alive == 0 and not attack_busy:
+		if alive == 0 and not attack_busy and deaths_pending == 0:
 			finish_wave()
 		elif alive > 0 and enemy_timer<=0:
 			for f in foes:
@@ -312,9 +352,11 @@ func _process(delta: float) -> void:
 			if hp<=0:
 				hp = 0
 				game_over()
-		elif enemy_timer<1.6:
-			status.text = "ENEMY CAST: %.1fs — Pummel!" % enemy_timer
-	hud.text = "DUNGEON GAUNTLET  v0.0.4\nEncounter %d  |  Best %d" % [wave,best]
+		elif alive > 0 and enemy_timer<1.6:
+			status.text = "Incoming attack — interrupt or defend!"
+	hud.text = "DUNGEON GAUNTLET  v0.0.5\n%s  ·  Encounter %d  |  Best %d" % ["Hollow Caverns" if room.get("biome")==&"cave" else "Forgotten Crypt",wave,best]
+	update_telegraphs()
+	gear_label.text = "Gear: %d equipped  |  +%d DMG  +%d HP" % [gear.size(),int(gear_power),int(gear_hp)]
 	health.max_value = max_hp
 	health.value = hp
 	for i in range(target_buttons.size()):
@@ -333,6 +375,7 @@ func clear_rewards() -> void:
 
 func finish_wave() -> void:
 	active = false
+	phase = "reward"
 	if wave>best:
 		best = wave
 		var file = FileAccess.open(save_path,FileAccess.WRITE)
@@ -351,7 +394,7 @@ func finish_wave() -> void:
 		rewards.add_child(b)
 
 func reward(i: int) -> void:
-	if active:
+	if phase != "reward":
 		return
 	match i:
 		0: power += 5
@@ -366,11 +409,25 @@ func reward(i: int) -> void:
 			max_hp += 12
 			hp += 12
 			power += 2
-	next_wave()
+	rewards.hide()
+	if wave % 10 == 0:
+		pending_side = 1
+		pending_destination = &"crypt" if room.get("biome")==&"cave" else &"cave"
+		phase = "chest"
+		status.text = "Boss treasure — tap the chest"
+		room.call("show_chest")
+	elif wave % 3 == 0:
+		phase = "path"
+		status.text = "Choose your path"
+		room.call("show_paths")
+	else:
+		begin_travel(1,room.get("biome"))
 
 func game_over() -> void:
 	active = false
+	phase = "dead"
 	reset_attack()
+	hero.call("idle")
 	status.text = "GAME OVER — Cleared %d encounters" % (wave-1)
 	clear_rewards()
 	var b = Button.new()
@@ -378,68 +435,6 @@ func game_over() -> void:
 	b.custom_minimum_size.y = 60
 	b.pressed.connect(start_run)
 	rewards.add_child(b)
-
-func decorate_room() -> void:
-	var key = DirectionalLight3D.new()
-	add_child(key)
-	key.rotation_degrees = Vector3(-58,-30,0)
-	key.light_color = Color("#d6dfff")
-	key.light_energy = 0.85
-	key.shadow_enabled = true
-	for x in [-3.6,3.6]:
-		for z in [-4.3,0.0]:
-			box(self,Vector3(1.05,0.25,1.05),Vector3(x,0.05,z),Color("#63546a"))
-			box(self,Vector3(0.65,2.7,0.65),Vector3(x,1.45,z),Color("#51485f"))
-			for y in [0.35,1.2,2.55]:
-				box(self,Vector3(0.83,0.16,0.83),Vector3(x,y,z),Color("#786579"))
-			box(self,Vector3(1.0,0.3,1.0),Vector3(x,2.9,z),Color("#60536a"))
-	for x in [-1.65,1.65]:
-		box(self,Vector3(0.55,3.0,0.65),Vector3(x,1.5,-4.85),Color("#776477"))
-	for i in range(9):
-		var angle = PI*float(i)/8.0
-		var p = Vector3(cos(angle)*1.65,2.5+sin(angle)*1.3,-4.85)
-		var stone = box(self,Vector3(0.65,0.55,0.7),p,Color("#877084"))
-		stone.rotation.z = angle-PI/2
-	box(self,Vector3(2.4,2.7,0.1),Vector3(0,1.35,-5.15),Color("#211b32"))
-	for x in [-2.7,2.7]:
-		box(self,Vector3(0.95,1.7,0.12),Vector3(x,1.9,-4.8),Color("#713547"))
-		box(self,Vector3(1.15,0.13,0.17),Vector3(x,2.78,-4.65),Color("#b28a56"))
-		box(self,Vector3(0.09,1.5,0.04),Vector3(x,1.9,-4.71),Color("#b28a56"))
-	for z in range(-3,4):
-		for x in [-1.2,1.2]:
-			box(self,Vector3(0.07,0.018,0.88),Vector3(x,0.025,z*0.52),Color("#a27a48"))
-	for i in range(12):
-		var angle = TAU*i/12.0
-		var rune = box(self,Vector3(0.13,0.025,0.38),Vector3(cos(angle)*2.5,0.025,sin(angle)*2.5-1.6),Color("#6357a8"),true)
-		rune.rotation.y = -angle
-	for x in [-3.1,3.1]:
-		for i in range(4):
-			var rubble = box(self,Vector3(0.22,0.18,0.32),Vector3(x+randf_range(-0.3,0.3),0.05,-2+i*0.9),Color("#63576c"))
-			rubble.rotation.y = randf()*TAU
-
-func detail_character(n: Node3D, skeleton: bool, boss: bool) -> void:
-	var gold = Color("#cfa05c")
-	var dark = Color("#26283e")
-	if skeleton:
-		for y in [0.94,1.1,1.25]:
-			box(n,Vector3(0.62,0.07,0.07),Vector3(0,y,0.25),Color("#f0dcad"))
-		box(n,Vector3(0.39,0.17,0.28),Vector3(0,1.53,0.12),Color("#c1ab83"))
-		for x in [-0.13,0.13]:
-			box(n,Vector3(0.17,0.13,0.035),Vector3(x,1.77,0.29),dark)
-			ball(n,Vector3(x,1.77,0.32),Vector3(0.09,0.09,0.05),Color("#ff784e"),true)
-	else:
-		box(n,Vector3(0.62,0.94,0.10),Vector3(0,0.96,0.29),Color("#763b55"))
-		box(n,Vector3(0.64,0.12,0.5),Vector3(0,0.8,0),gold)
-		box(n,Vector3(0.18,0.18,0.07),Vector3(0,0.8,0.29),Color("#ffe09a"))
-		box(n,Vector3(0.57,0.1,0.57),Vector3(0,1.72,0),gold)
-		box(n,Vector3(0.12,0.24,0.62),Vector3(0,1.99,0),Color("#784254"))
-		for x in [-0.49,0.49]:
-			box(n,Vector3(0.43,0.09,0.48),Vector3(x,1.37,0),gold)
-	var shadow = ball(n,Vector3(0,0.015,0),Vector3(1.4,0.04,0.95),Color("#201b2a"))
-	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	if boss:
-		for x in [-0.52,0.52]:
-			box(n,Vector3(0.36,0.17,0.55),Vector3(x,1.5,0),gold)
 
 func fantasy_theme() -> Theme:
 	var theme = Theme.new()
@@ -505,12 +500,16 @@ func play_next_attack() -> void:
 		var contact: Vector3 = target.position-direction*(1.1 if target.scale.x<1.5 else 1.6)
 		attack_busy = true
 		hero.rotation.y = atan2(direction.x,direction.z)
+		hero.call("run")
 		attack_tween = create_tween()
 		attack_tween.tween_property(hero,"position",contact,0.19).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-		attack_tween.tween_callback(func(): hero.call("attack"))
+		attack_tween.tween_callback(func():
+			hero.call("idle")
+			hero.call("attack"))
 		attack_tween.tween_interval(0.20)
 		attack_tween.tween_callback(resolve_contact.bind(i,float(request.damage)))
 		attack_tween.tween_interval(0.06)
+		attack_tween.tween_callback(func(): hero.call("run"))
 		attack_tween.tween_property(hero,"position",home,0.20)
 		attack_tween.tween_callback(end_attack)
 		return
@@ -532,6 +531,90 @@ func resolve_contact(i: int, damage: float) -> void:
 	apply_hit(i,damage)
 
 func end_attack() -> void:
+	hero.call("idle")
 	attack_busy = false
 	hero.rotation.y = PI
 	play_next_attack()
+
+func update_telegraphs() -> void:
+	var warning = active and enemy_timer > 0 and enemy_timer < 1.6
+	cast_warning.visible = warning
+	cast_progress.visible = warning
+	if warning:
+		cast_warning.text = "⚠ DANGER — PUMMEL / SHIELD"
+		cast_progress.value = clampf(1.0-enemy_timer/1.6,0.0,1.0)
+	for i in range(cast_bars.size()):
+		var marker = cast_bars[i]
+		var show_warning = warning and foes[i].hp > 0
+		marker.visible = show_warning
+		if show_warning:
+			marker.text = "!" if enemy_timer > 0.6 else "!!"
+			marker.modulate = Color("#ffb44d").lerp(Color("#ff3939"),cast_progress.value)
+			marker.scale = Vector3.ONE*(1.0+sin(elapsed*15.0)*0.12)
+
+func on_path_selected(side: int) -> void:
+	if phase != "path":
+		return
+	pending_side = side
+	pending_destination = room.get("biome")
+	if randf() < 0.10:
+		phase = "chest"
+		status.text = "You found treasure — tap the chest"
+		room.call("show_chest")
+	else:
+		begin_travel(side,pending_destination)
+
+func begin_travel(side: int, destination: StringName) -> void:
+	phase = "travel"
+	status.text = "Descending into the darkness..."
+	for f in foes:
+		if is_instance_valid(f.node):
+			f.node.hide()
+	hero.call("walk")
+	if not room.call("transition_to",hero,side,destination):
+		hero.call("idle")
+		phase = "path"
+		room.call("show_paths")
+
+func show_gear_rewards() -> void:
+	if phase != "chest":
+		return
+	phase = "gear"
+	status.text = "Choose a piece of equipment"
+	clear_rewards()
+	var ids: Array[int] = []
+	for i in range(GEAR.size()):
+		ids.append(i)
+	ids.shuffle()
+	loot_offer = ids.slice(0,3)
+	for i in loot_offer:
+		var item: Dictionary = GEAR[i]
+		var b = Button.new()
+		b.text = "%s  (+%d DMG / +%d HP)" % [item.name,item.damage,item.health]
+		b.custom_minimum_size.y = 55
+		b.pressed.connect(equip_reward.bind(i))
+		rewards.add_child(b)
+
+func equip_reward(i: int) -> void:
+	if phase != "gear" or not loot_offer.has(i):
+		return
+	var item: Dictionary = GEAR[i]
+	if not hero.call("equip",item.slot,item.id):
+		status.text = "Equipment unavailable — choose another item"
+		return
+	phase = "travel"
+	var previous: Dictionary = gear.get(item.slot,{})
+	var delta_damage: float = float(item.damage)-float(previous.get("damage",0))
+	var delta_health: float = float(item.health)-float(previous.get("health",0))
+	gear[item.slot] = item
+	power += delta_damage
+	max_hp += delta_health
+	hp = clampf(hp+maxf(delta_health,0),1,max_hp)
+	gear_power += delta_damage
+	gear_hp += delta_health
+	pulse(hero.position,Color("#ffd67c"),1.7)
+	rewards.hide()
+	begin_travel(pending_side,pending_destination)
+
+func on_enemy_death_finished() -> void:
+	deaths_pending = maxi(0,deaths_pending-1)
