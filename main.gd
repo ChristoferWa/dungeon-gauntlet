@@ -37,9 +37,16 @@ var wrath_extension := 0.0
 const Actor = preload("res://character_actor.gd")
 const VFX = preload("res://ui/combat_vfx.gd")
 const WeaponTrail = preload("res://equipment/trail.gd")
-const VisualAbility = preload("res://ui/visuals/ability_button.gd")
-const VisualMap = preload("res://ui/visuals/dungeon_map.gd")
-const VisualReward = preload("res://ui/visuals/reward_card.gd")
+const VisualAbility = preload("res://ui/cartoon/skill.gd")
+const CartoonSkin = preload("res://ui/cartoon/skin.gd")
+const CartoonLayer = preload("res://characters/cartoon_layer.gd")
+const CartoonHud = preload("res://ui/cartoon/hud.gd")
+const CartoonInventory = preload("res://ui/cartoon/inventory.gd")
+var cartoon_hud: Control
+var hud_snapshot: Dictionary = {}
+var pause_layer: CanvasLayer
+const VisualMap = preload("res://ui/cartoon/map.gd")
+const VisualReward = preload("res://ui/cartoon/reward.gd")
 const VisualEquipment = preload("res://ui/visuals/equipment_card.gd")
 const Forge = preload("res://equipment/forge.gd")
 const UltimateEffects = preload("res://characters/ultimates.gd")
@@ -171,6 +178,11 @@ func character(skeleton: bool, boss: bool, kind: String = "Skeleton") -> Node3D:
 		n.scale = Vector3(0.84,1.14,0.87)
 	elif kind not in ["Flesh Hound","Broodmother"]:
 		n.scale = n.scale * Vector3(0.88,1.10,0.88)
+	if kind not in ["Flesh Hound","Broodmother","Bone King"] or not skeleton:
+		var visual := CartoonLayer.new()
+		n.add_child(visual)
+		visual.name = "CartoonLayer"
+		visual.attach(n,"Warrior" if not skeleton else kind)
 	return n
 
 func build_ui() -> void:
@@ -181,16 +193,22 @@ func build_ui() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = fantasy_theme()
+	cartoon_hud = CartoonHud.new()
+	root.add_child(cartoon_hud)
+	cartoon_hud.size = Vector2(480,800)
+	cartoon_hud.loadout.hide()
+	cartoon_hud.command.connect(cartoon_command)
 	var top = VBoxContainer.new()
 	root.add_child(top)
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	top.offset_left = 12
 	top.offset_right = -12
-	top.offset_top = 12
+	top.offset_top = 117
 	hud = Label.new()
 	hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hud.add_theme_font_size_override("font_size",22)
 	top.add_child(hud)
+	hud.hide()
 	status = Label.new()
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	status.add_theme_font_size_override("font_size",17)
@@ -231,6 +249,7 @@ func build_ui() -> void:
 	life_fill.set_corner_radius_all(7)
 	health.add_theme_stylebox_override("fill",life_fill)
 	bottom.add_child(health)
+	health.hide()
 	gear_label = Label.new()
 	gear_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	gear_label.add_theme_font_size_override("font_size",12)
@@ -242,16 +261,17 @@ func build_ui() -> void:
 		var b = VisualAbility.new()
 		b.custom_minimum_size = Vector2(68,68)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(b)
+		b.size = Vector2(68,68)
 		b.configure(ABILITY_NAMES[i].to_lower(),false,i==4)
 		b.pressed.connect(use_ability.bind(i))
-		row.add_child(b)
 		buttons.append(b)
 	rewards = VBoxContainer.new()
 	root.add_child(rewards)
 	rewards.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	rewards.offset_left = -220
 	rewards.offset_right = 220
-	rewards.offset_top = -160
+	rewards.offset_top = -180
 	rewards.hide()
 
 func start_run() -> void:
@@ -400,6 +420,7 @@ func apply_hit(i: int, amount: float) -> void:
 		hp = minf(max_hp,hp+actual_damage*.03)
 	var n = f.node
 	n.hit()
+	cartoon_motion(n,"hit")
 	var flash = ball(self,n.position+Vector3(0,1.2,0),Vector3(0.8,0.8,0.8),Color("#ff9b43"),true)
 	var t = create_tween()
 	t.tween_property(flash,"scale",Vector3.ONE*0.05,0.25)
@@ -425,6 +446,7 @@ func apply_hit(i: int, amount: float) -> void:
 		n.death_finished.connect(on_enemy_death_finished,CONNECT_ONE_SHOT)
 		audio.play_sound("death")
 		n.die()
+		cartoon_motion(n,"die")
 		for j in range(foes.size()):
 			if foes[j].hp>0:
 				selected=j
@@ -468,6 +490,7 @@ func use_ability(i: int) -> void:
 		1:
 			shield = 4*ability_multiplier(1)
 			VFX.guard(self,hero)
+			cartoon_motion(hero,"block")
 			status.text = "Shield Block!"
 			audio.play_sound("block")
 		2:
@@ -515,6 +538,10 @@ func _process(delta: float) -> void:
 			update_enemy_attacks(delta)
 
 	hud.text = "DUNGEON GAUNTLET  v%s\n%s  ·  Encounter %d  |  Best %d" % [version,"Hollow Caverns" if room.get("biome")==&"cave" else "Forgotten Crypt",wave,best]
+	var snapshot: Dictionary = {"hp":hp,"maximum":max_hp,"rage":rage,"act":act,"encounter":wave,"gold":gold}
+	if snapshot!=hud_snapshot:
+		cartoon_hud.set_hero(snapshot,hud_snapshot.is_empty())
+		hud_snapshot = snapshot
 	update_telegraphs()
 	gear_label.text = "Act %d  |  Gold %d  |  Gear %d  |  DMG %d" % [act,gold,gear.size(),int(power)]
 	health.max_value = max_hp
@@ -560,9 +587,10 @@ func finish_wave() -> void:
 	for offer in boon_offers:
 		var card := VisualReward.new()
 		row.add_child(card)
-		card.size = Vector2(144,304)
+		card.custom_minimum_size = Vector2(144,334)
+		card.size = Vector2(144,334)
 		var unit := "%" if offer.id in ["armor","cooldown"] else ""
-		card.configure({"id":offer.id,"name":offer.name,"rarity":Forge.TIERS[offer.rarity],"stat":"+%d%s" % [offer.value,unit],"effect":str(offer.id).capitalize(),"art":offer.id})
+		card.configure({"id":offer.id,"name":offer.name,"rarity":offer.rarity,"stat":"+%d%s" % [offer.value,unit],"effect":str(offer.id).capitalize(),"art":offer.id})
 		card.selected.connect(on_visual_boon_selected)
 
 func take_boon(offer: Dictionary) -> void:
@@ -613,9 +641,10 @@ func game_over() -> void:
 
 func fantasy_theme() -> Theme:
 	var theme = Theme.new()
+	theme.default_font = CartoonSkin.FONT
 	for state in ["normal","hover","pressed","disabled","focus"]:
 		var style = StyleBoxFlat.new()
-		style.bg_color = Color("#252338") if state == "normal" else Color("#41354a")
+		style.bg_color = CartoonSkin.PANEL if state == "normal" else Color("#514a78")
 		if state == "disabled":
 			style.bg_color = Color("#191923")
 		style.border_color = Color("#9c7951") if state != "disabled" else Color("#51495b")
@@ -687,6 +716,7 @@ func play_next_attack() -> void:
 		attack_tween.tween_callback(func():
 			hero.call("idle")
 			hero.call("attack")
+			cartoon_motion(hero,"attack")
 			start_weapon_trail(int(request.effect)))
 		attack_tween.tween_interval(0.20)
 		attack_tween.tween_callback(resolve_contact.bind(i,float(request.damage),int(request.effect)))
@@ -740,6 +770,7 @@ func update_enemy_attacks(delta: float) -> void:
 		var boss_attack: bool = f.get("boss",false)
 		var attack_name: String = f.get("attack_name",f.name)
 		f.node.attack()
+		cartoon_motion(f.node,"cast" if f.magic else "attack")
 		var blocked: bool = not f.magic and shield > 0
 		var magic_hit: bool = f.magic
 		var damage: float = (5.0+wave*1.3)*(1.55 if f.magic else 1.0)
@@ -755,6 +786,7 @@ func update_enemy_attacks(delta: float) -> void:
 			damage *= .9
 		hp = maxf(0,hp-damage*(1.0-armor_bonus/100.0))
 		hero.call("hit")
+		cartoon_motion(hero,"hit")
 		impact_sparks(hero.position+Vector3.UP,Color("#8fdfff") if blocked else Color("#bd83ff") if f.magic else Color("#ff6262"),8)
 		audio.play_sound("block" if blocked else "magic" if f.magic else "hit")
 		status.text = ("BLOCKED: " if blocked else "")+attack_name+" — %d damage" % roundi(damage*(1.0-armor_bonus/100.0))
@@ -876,7 +908,8 @@ func show_start_screen() -> void:
 	var background = ColorRect.new()
 	start_layer.add_child(background)
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	background.color = Color("#10101a")
+	background.color = CartoonSkin.INK
+	CartoonSkin.pic(background,"cover",Rect2(0,0,480,800),true).modulate = Color(.55,.55,.65)
 	background.mouse_filter = Control.MOUSE_FILTER_STOP
 	var center = CenterContainer.new()
 	background.add_child(center)
@@ -909,6 +942,8 @@ func update_camera_impact(delta: float) -> void:
 
 func start_weapon_trail(effect: int) -> void:
 	stop_weapon_trail()
+	if hero.has_node("CartoonLayer"):
+		return
 	if wrath_left>0 or whirlwind_hits>0:
 		return
 	# The current character adapter exposes the animated weapon pivot.
@@ -938,7 +973,8 @@ func show_map() -> void:
 	var background := ColorRect.new()
 	map_layer.add_child(background)
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	background.color = Color("#17151e")
+	background.color = CartoonSkin.INK
+	CartoonSkin.pic(background,"valley",Rect2(0,0,480,800),true).modulate = Color(.33,.33,.43)
 	var title_label := Label.new()
 	background.add_child(title_label)
 	title_label.position = Vector2(12,12)
@@ -950,22 +986,8 @@ func show_map() -> void:
 	background.add_child(graph)
 	graph.position = Vector2(0,85)
 	graph.size = Vector2(480,650)
-	var choices: Array = dungeon.available()
-	var entries: Array = []
-	var connections: Array = []
-	for node in dungeon.nodes:
-		var state := "unavailable"
-		if node.id==dungeon.current_id:
-			state = "current"
-		elif dungeon.visited.has(node.id):
-			state = "visited"
-		elif choices.has(node.id):
-			state = "available"
-		entries.append({"id":str(node.id),"kind":"mystery" if node.type=="event" else node.type,"at":map_position(node),"state":state})
-		for next_id in node.next:
-			connections.append([str(node.id),str(next_id)])
-	graph.set_graph(entries,connections,0)
-	graph.destination_requested.connect(func(id: String): choose_node(int(id)))
+	graph.display(dungeon.snapshot())
+	graph.destination_requested.connect(choose_node)
 	var hint := Label.new()
 	background.add_child(hint)
 	hint.position = Vector2(10,745)
@@ -1087,6 +1109,8 @@ func equip_item(item: Dictionary) -> bool:
 	var damage_delta: float = float(item.damage)-float(previous.get("damage",0))
 	var health_delta: float = float(item.health)-float(previous.get("health",0))
 	gear[item.slot] = item
+	if item.slot=="weapon" and hero.has_node("CartoonLayer"):
+		hero.get_node("CartoonLayer").call("equip_weapon",str(item.id))
 	power += damage_delta
 	max_hp += health_delta
 	# Equipment swapping must never produce repeatable free healing.
@@ -1292,59 +1316,85 @@ func comparison(parent: Container,item: Dictionary) -> void:
 func inspect_offer(item: Dictionary) -> void:
 	if phase!="item_offer":
 		return
-	var panel := inventory_panel("COMPARE EQUIPMENT")
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	panel.add_child(scroll)
-	var details := VBoxContainer.new()
-	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(details)
-	comparison(details,item)
-	inventory_label(details,"Price: %d gold" % int(item.price) if shop_mode else "Choose to equip or keep in your bag")
-	var equip_button := inventory_button(panel,"Buy & equip" if shop_mode else "Equip",take_item.bind(item,true))
-	equip_button.disabled = (shop_mode and gold<int(item.price)) or (gear.has(item.slot) and backpack.size()>=BAG_CAPACITY)
-	var store_button := inventory_button(panel,"Buy & store" if shop_mode else "Keep in backpack",take_item.bind(item,false))
-	store_button.disabled = backpack.size()>=BAG_CAPACITY or (shop_mode and gold<int(item.price))
-	inventory_button(panel,"Back",close_inventory_layer)
+	show_cartoon_comparison(item,true,-1)
+
+func show_cartoon_comparison(item: Dictionary,offer: bool,index: int) -> void:
+	close_inventory_layer()
+	inventory_layer = CanvasLayer.new()
+	inventory_layer.layer = 18
+	add_child(inventory_layer)
+	var background := ColorRect.new()
+	inventory_layer.add_child(background)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.color = CartoonSkin.INK
+	var view := CartoonInventory.new()
+	background.add_child(view)
+	view.size = Vector2(480,800)
+	var effects: Dictionary = {}
+	for id in ["bloodrage","worldbreaker","storm","spellbreaker","endless_rage"]:
+		effects[id] = legendary_description(id)
+	view.compare(item,gear.get(item.slot,{}),effects)
+	# Replace the preview's generic actions with context-sensitive live actions.
+	for child in view.get_children():
+		if child is Button and child.position.y>=649:
+			child.hide()
+	CartoonSkin.label(background,"COMPARE EQUIPMENT",Rect2(0,8,480,42),26)
+	if offer:
+		CartoonSkin.label(background,("%d gold" % item.price) if shop_mode else "Choose equipment",Rect2(0,48,480,30),18)
+		var equip_button := CartoonSkin.button(background,"Buy & equip" if shop_mode else "Equip",Rect2(16,649,218,54),take_item.bind(item,true),true)
+		equip_button.disabled = (shop_mode and gold<int(item.price)) or (gear.has(item.slot) and backpack.size()>=BAG_CAPACITY)
+		var keep_button := CartoonSkin.button(background,"Buy & keep" if shop_mode else "Keep in bag",Rect2(246,649,218,54),take_item.bind(item,false))
+		keep_button.disabled = backpack.size()>=BAG_CAPACITY or (shop_mode and gold<int(item.price))
+		CartoonSkin.button(background,"Back",Rect2(150,737,180,49),close_inventory_layer)
+	else:
+		CartoonSkin.button(background,"Equip",Rect2(16,649,144,54),equip_from_bag.bind(index),true)
+		if phase=="item_offer" and shop_mode:
+			CartoonSkin.button(background,"Sell %d" % resale_price(item),Rect2(168,649,144,54),sell_from_bag.bind(index))
+		CartoonSkin.button(background,"Discard",Rect2(320,649,144,54),confirm_discard.bind(index))
+		CartoonSkin.button(background,"Back",Rect2(150,737,180,49),open_inventory)
 
 func open_inventory() -> void:
 	if phase!="map" and not (phase=="item_offer" and shop_mode):
 		return
-	var panel := inventory_panel("INVENTORY")
-	inventory_label(panel,"Gold %d   |   Backpack %d/%d" % [gold,backpack.size(),BAG_CAPACITY])
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	panel.add_child(scroll)
-	var list := VBoxContainer.new()
-	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(list)
-	inventory_label(list,"EQUIPPED")
-	for slot in ["weapon","helmet","shoulders","chest","shield","cape"]:
-		var item: Dictionary = gear.get(slot,{})
-		if item.is_empty():
-			inventory_label(list,slot.capitalize()+": Starting equipment")
-		else:
-			var b := inventory_button(list,slot.capitalize()+": "+item_title(item),inspect_equipped.bind(slot))
-			style_rarity(b,int(item.rarity))
-	inventory_label(list,"RELICS · %d" % owned_relics.size())
-	if owned_relics.is_empty():
-		inventory_label(list,"No relics collected")
-	for id in owned_relics:
-		var relic: Dictionary = Relics.find_relic(id)
-		var description: String = relic.description
-		if id=="phoenix_feather" and phoenix_used:
-			description = "Consumed this run"
-		inventory_label(list,str(relic.name)+"\n"+description,Color(Loot.COLORS[int(relic.rarity)]))
-	inventory_label(list,"BACKPACK")
-	if backpack.is_empty():
-		inventory_label(list,"No spare equipment")
+	close_inventory_layer()
+	inventory_layer = CanvasLayer.new()
+	inventory_layer.layer = 18
+	add_child(inventory_layer)
+	var background := ColorRect.new()
+	inventory_layer.add_child(background)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.color = CartoonSkin.INK
+	var view := CartoonInventory.new()
+	background.add_child(view)
+	view.size = Vector2(480,800)
+	view.display(gear,backpack,owned_relics,gold)
+	view.inspected.connect(cartoon_inspect_item)
+	view.relic_requested.connect(cartoon_inspect_relic)
+	CartoonSkin.label(background,"INVENTORY",Rect2(12,14,330,48),28)
+	CartoonSkin.button(background,"Close",Rect2(150,737,180,49),close_inventory_layer)
+
+func cartoon_inspect_item(item: Dictionary) -> void:
 	for i in range(backpack.size()):
-		var item: Dictionary = backpack[i]
-		var b := inventory_button(list,item_title(item),inspect_backpack.bind(i))
-		style_rarity(b,int(item.rarity))
-	inventory_button(panel,"Close",close_inventory_layer)
+		if is_same(backpack[i],item):
+			inspect_backpack.call_deferred(i)
+			return
+	for slot in gear:
+		if is_same(gear[slot],item):
+			inspect_equipped.call_deferred(slot)
+			return
+
+func cartoon_inspect_relic(id: String) -> void:
+	var relic: Dictionary = Relics.find_relic(id)
+	var panel := inventory_panel(str(relic.name))
+	var art := TextureRect.new()
+	art.texture = CartoonSkin.art(id)
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	art.custom_minimum_size = Vector2(220,220)
+	panel.add_child(art)
+	inventory_label(panel,"Consumed this run" if id=="phoenix_feather" and phoenix_used else str(relic.description))
+	inventory_button(panel,"Back",open_inventory)
+
 
 func inspect_equipped(slot: String) -> void:
 	var panel := inventory_panel("EQUIPPED")
@@ -1355,21 +1405,7 @@ func inspect_equipped(slot: String) -> void:
 func inspect_backpack(index: int) -> void:
 	if index<0 or index>=backpack.size():
 		return
-	var item: Dictionary = backpack[index]
-	var panel := inventory_panel("COMPARE EQUIPMENT")
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	panel.add_child(scroll)
-	var details := VBoxContainer.new()
-	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(details)
-	comparison(details,item)
-	inventory_button(panel,"Equip",equip_from_bag.bind(index))
-	if phase=="item_offer" and shop_mode:
-		inventory_button(panel,"Sell for %d gold" % resale_price(item),sell_from_bag.bind(index))
-	inventory_button(panel,"Discard",confirm_discard.bind(index))
-	inventory_button(panel,"Back",open_inventory)
+	show_cartoon_comparison(backpack[index],false,index)
 
 func equip_from_bag(index: int) -> void:
 	if phase!="map" and not (phase=="item_offer" and shop_mode):
@@ -1421,14 +1457,23 @@ func show_relic_choices() -> void:
 	clear_rewards()
 	status.text = "Choose a relic"
 	for relic in relic_offers:
+		var row := HBoxContainer.new()
+		rewards.add_child(row)
+		var art := TextureRect.new()
+		art.texture = CartoonSkin.art(str(relic.id))
+		art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		art.custom_minimum_size = Vector2(76,76)
+		row.add_child(art)
 		var b := Button.new()
 		b.text = "%s\n%s" % [relic.name,relic.description]
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		b.custom_minimum_size = Vector2(310,88)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size.y = 88
 		b.add_theme_font_size_override("font_size",15)
 		style_rarity(b,int(relic.rarity))
 		b.pressed.connect(take_relic.bind(str(relic.id)))
-		rewards.add_child(b)
+		row.add_child(b)
 
 func take_relic(id: String) -> void:
 	if phase!="relic_choice" or owns_relic(id):
@@ -1478,3 +1523,30 @@ func on_visual_boon_selected(id: String) -> void:
 		if offer.id==id:
 			take_boon.call_deferred(offer)
 			return
+
+func cartoon_command(action: String) -> void:
+	if action=="inventory":
+		open_inventory()
+	elif action=="pause" and phase=="combat" and active and not is_instance_valid(pause_layer):
+		pause_layer = CanvasLayer.new()
+		pause_layer.layer = 25
+		pause_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+		add_child(pause_layer)
+		var bg := ColorRect.new()
+		pause_layer.add_child(bg)
+		bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		bg.color = Color(0.06,0.05,0.12,.94)
+		CartoonSkin.label(bg,"PAUSED",Rect2(0,280,480,70),38)
+		CartoonSkin.button(bg,"Resume",Rect2(120,380,240,64),resume_combat,true)
+		get_tree().paused = true
+
+func resume_combat() -> void:
+	get_tree().paused = false
+	if is_instance_valid(pause_layer):
+		pause_layer.queue_free()
+	pause_layer = null
+
+func cartoon_motion(actor: Node3D,move: String) -> void:
+	var visual: Node = actor.get_node_or_null("CartoonLayer")
+	if is_instance_valid(visual):
+		visual.call("animate",move)
