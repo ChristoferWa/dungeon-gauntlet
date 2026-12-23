@@ -13,12 +13,16 @@ var pose: Node3D
 func attach(source: Node3D,kind: String) -> void:
 	actor = source
 	# Keep the original rig alive for gameplay signals and equipment validation.
-	actor.get("rig").hide()
-	top_level = true
+	var original: Node3D = actor.get("rig")
+	original.hide()
+	# Explicitly hide geometry, including independently skinned pieces.
+	for mesh in original.find_children("*","MeshInstance3D",true,false):
+		mesh.hide()
+	set_as_top_level(true)
 	pose = Node3D.new()
 	add_child(pose)
 	var index: int = {"Warrior":0,"Bonecrawler":1,"Crypt Guard":2,"Grave Hexer":3,"Bone King":2}.get(kind,1)
-	body = make_sprite("actor"+str(index),2.15,Vector3(0,1.05,0))
+	body = make_sprite("actor"+str(index),2.65,Vector3(0,1.32,0))
 	if kind=="Warrior":
 		held = make_sprite("sword",1.25,Vector3(.68,1.0,.07))
 		guard = make_sprite("shield",.83,Vector3(-.43,.78,.12))
@@ -37,6 +41,8 @@ func make_sprite(id: String,width: float,at: Vector3) -> Sprite3D:
 	sprite.position = at
 	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	sprite.shaded = false
+	sprite.no_depth_test = true
+	sprite.render_priority = 2 if at.z>0 else 1
 	pose.add_child(sprite)
 	return sprite
 
@@ -44,13 +50,16 @@ func sync() -> void:
 	var cam := get_viewport().get_camera_3d()
 	if not is_instance_valid(cam):
 		return
-	global_transform = Transform3D(cam.global_basis.orthonormalized(),actor.global_position)
+	global_transform = Transform3D(cam.global_transform.basis.orthonormalized(),actor.global_position)
 	scale = Vector3.ONE*(1.3 if actor.get("boss") else 1.0)
 
 func _process(delta: float) -> void:
 	if not is_instance_valid(actor):
 		return
 	sync()
+	var original: Node3D = actor.get("rig")
+	if original.visible:
+		original.hide()
 	if dying:
 		return
 	clock += delta
