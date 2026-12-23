@@ -1,6 +1,9 @@
 extends SceneTree
 
+const Art = preload("res://ui/cartoon/skin.gd")
+var game
 var failed := false
+var rendered := DisplayServer.get_name()!="headless"
 
 func _initialize() -> void:
 	call_deferred("verify")
@@ -10,46 +13,181 @@ func check(condition: bool, message: String) -> void:
 		failed = true
 		push_error("Live cartoon smoke: "+message)
 
-func verify_actor(actor: Node3D, expected_art: String) -> void:
-	var rig: Node3D = actor.get("rig")
-	check(not rig.visible, "Legacy rig remains visible")
-	for instance in rig.find_children("*","VisualInstance3D",true,false):
-		check(instance.layers==0,"Legacy visual has active render layers")
-	var visual := actor.get_node_or_null("CartoonLayer")
-	check(is_instance_valid(visual),"Missing cartoon controller")
-	if not is_instance_valid(visual):
+func frames(count: int) -> void:
+	for i in count:
+		await process_frame
+
+func tap(at: Vector2) -> void:
+	for down in [true,false]:
+		var event := InputEventMouseButton.new()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.position = at
+		event.pressed = down
+		root.push_input(event,true)
+	await frames(3)
+
+func snap(id: String) -> void:
+	print(id," ",game.phase)
+	if not rendered:
 		return
-	var sprite: Sprite2D = visual.get("body")
-	check(is_instance_valid(sprite),"Missing illustrated body")
-	if not is_instance_valid(sprite):
+	await RenderingServer.frame_post_draw
+	var image := root.get_texture().get_image()
+	check(image.get_size()==Vector2i(480,800),"Unexpected viewport")
+	if "--capture" in OS.get_cmdline_user_args():
+		check(image.save_png("res://tests/review/"+id+".png")==OK,"Save "+id)
+
+func verify_actor(actor: Node3D, art: String) -> void:
+	check(not actor.visible and not actor.rig.visible,"Legacy actor visible")
+	for instance in actor.find_children("*","VisualInstance3D",true,false):
+		check(not instance.is_visible_in_tree() and instance.layers==0,"Legacy geometry enabled")
+	var visual := actor.get_node("CartoonLayer")
+	var sprite: Sprite3D = visual.body
+	check(sprite.texture==Art.art(art) and sprite.is_visible_in_tree(),"Wrong or hidden "+art)
+	check(sprite.get_viewport()==game.cartoon_canvas.world and game.cartoon_canvas.is_visible_in_tree(),"Disconnected stage")
+	if not rendered:
 		return
-	check(sprite.texture!=null,"Missing illustrated texture")
-	check(sprite.texture==preload("res://ui/cartoon/skin.gd").art(expected_art),"Incorrect illustrated body")
-	check(sprite.is_visible_in_tree(),"Illustrated body not visible")
-	check(sprite.global_position.is_finite(),"Invalid projected coordinates")
+	# Measure the body's contribution to the FINAL composite, including any occlusion.
+	paused = true
+	await RenderingServer.frame_post_draw
+	var before := root.get_texture().get_image()
+	sprite.hide()
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	var after := root.get_texture().get_image()
+	sprite.show()
+	await RenderingServer.frame_post_draw
+	paused = false
+	var center: Vector3 = sprite.global_position
+	var changed := 0
+	for x in range(maxi(0,int(center.x)-84),mini(480,int(center.x)+84),2):
+		for y in range(maxi(0,int(-center.y)-84),mini(800,int(-center.y)+84),2):
+			var diff := before.get_pixel(x,y)-after.get_pixel(x,y)
+			if absf(diff.r)+absf(diff.g)+absf(diff.b)>.16:
+				changed += 1
+	print(art," changed samples ",changed)
+	check(changed>420,"No substantial rendered body for "+art)
 
 func verify() -> void:
-	var game := preload("res://main.tscn").instantiate()
+	root.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
+	root.content_scale_size = Vector2i(480,800)
+	game = preload("res://main.tscn").instantiate()
+	game.save_path = "user://cartoon_test.save"
 	root.add_child(game)
-	await process_frame
-	game.call("start_run")
-	game.get("map_layer").queue_free()
-	game.set("map_layer",null)
-	game.set("room_kind","combat")
-	game.call("next_wave")
-	await process_frame
-	await process_frame
-	game.set("active",false)
-	verify_actor(game.get("hero"),"actor0")
-	var foes: Array = game.get("foes")
-	var found := false
-	for foe in foes:
-		if foe.name=="Bonecrawler":
-			found = true
-			verify_actor(foe.node,"actor1")
-	check(found,"First encounter did not include Bonecrawler")
-	if failed:
+	await frames(5)
+	await snap("menu")
+	await tap(Vector2(239,503))
+	if not is_instance_valid(game.map_layer):
+		push_error("Start button failed")
 		quit(1)
-	else:
-		print("Live cartoon smoke passed")
-		quit(0)
+		return
+	await snap("map")
+	var graph = game.map_layer.find_children("*","ScrollContainer",true,false)[0]
+	await tap(graph.controls[1].get_global_rect().get_center())
+	if not game.active or game.foes.size()!=2:
+		push_error("Map did not enter first encounter")
+		quit(1)
+		return
+	check(game.auto_timer>0,"Missed initial state")
+	await snap("combat")
+	await verify_actor(game.hero,"actor0")
+	await verify_actor(game.foes[0].node,"actor1")
+	await verify_actor(game.foes[1].node,"actor4")
+	for slot in game.cartoon_hud.loadout.slots.values():
+		check(slot.size==Vector2(90,90),"Distorted ability")
+	await frames(28)
+	check(game.attack_busy,"Expected automatic attack")
+	await snap("auto")
+	await frames(10)
+	check(game.foes[0].hp<game.foes[0].max,"Auto did not damage target")
+	await tap(Vector2(190,648))
+	await frames(4)
+	check(game.shield>0,"Block failed")
+	await snap("block")
+	await tap(Vector2(290,648))
+	await frames(11)
+	check(game.cooldowns[2]>0,"Pummel failed")
+	await snap("pummel")
+	check(game.foes[0].hp<game.foes[0].max-game.power,"Pummel contact")
+	for i in 550:
+		if game.foes[0].hp<=0:
+			break
+		await process_frame
+	await frames(13)
+	check(not game.cartoon_hud.enemies[0].buttons[0].visible and game.selected==1,"Dead selector")
+	await snap("death")
+	for i in 550:
+		if game.phase=="reward":
+			break
+		await process_frame
+	await frames(5)
+	check(game.phase=="reward" and game.boon_offers.size()==3,"Missing upgrades")
+	await snap("upgrade")
+	# Fixture for a reproducible bag and boss without modifying loot or progression code.
+	game.show_map()
+	game.loot.rng.seed = 13
+	for i in 40:
+		var item = game.loot.item(game.GEAR[0],"treasure",1)
+		if item.family=="Axe":
+			game.backpack.append(item)
+			break
+	await frames(4)
+	await tap(Vector2(410,73))
+	check(is_instance_valid(game.inventory_layer),"Bag failed")
+	await snap("inventory")
+	await tap(Vector2(64,484))
+	await tap(Vector2(82,670))
+	check(game.gear.has("weapon") and game.cartoon_canvas.weapon in ["axe","worldbreaker"],"Equip failed")
+	await snap("equipment")
+	await tap(Vector2(240,760))
+	for row in range(1,9):
+		check(game.dungeon.enter(row*3+1),"Fixture path")
+	game.show_map()
+	await frames(5)
+	graph = game.map_layer.find_children("*","ScrollContainer",true,false)[0]
+	await tap(graph.controls[27].get_global_rect().get_center())
+	check(game.room_kind=="boss" and game.active,"Boss entry")
+	await snap("boss")
+	await verify_actor(game.hero,"actor0")
+	await verify_actor(game.foes[0].node,"actor5")
+	game.room.load_biome(&"crypt")
+	game.next_wave()
+	await frames(4)
+	await snap("king")
+	await verify_actor(game.foes[0].node,"actor2")
+	game.room_kind = "elite"
+	game.next_wave()
+	await frames(4)
+	await snap("crypt")
+	for foe in game.foes:
+		await verify_actor(foe.node,{"Crypt Guard":"actor2","Bonecrawler":"actor1","Grave Hexer":"actor3"}[foe.name])
+	await tap(Vector2(214,243))
+	check(game.selected==1,"Tap illustrated target")
+	game.foes[1].timer = 1.0
+	await tap(Vector2(290,648))
+	check(game.foes[1].timer>3.0,"Interrupt failed")
+	await frames(10)
+	await snap("interrupt")
+	for choice in ["Wrath","Whirlwind"]:
+		game.next_wave()
+		game.ultimate = choice
+		if not game.unlocked.has(4):
+			game.unlocked.append(4)
+		game.refresh_ultimate_button()
+		game.rage = 100
+		game.wrath_cooldown = 0
+		await frames(4)
+		game.use_ability(4)
+		await frames(5)
+		check(game.hero_visual.active==choice,"Ultimate failed")
+		await snap(choice.to_lower())
+		game.hero_visual.stop()
+	for voice in game.audio.voices:
+		voice.stop()
+	# Let the audio mixer release the last synthesized sound, even at fixed FPS.
+	if not rendered:
+		OS.delay_msec(100)
+	game.queue_free()
+	await frames(4)
+	if not failed:
+		print("Live cartoon smoke passed; rendered=",rendered)
+	quit(1 if failed else 0)

@@ -3,6 +3,8 @@ const S = preload("skin.gd")
 const Actor = preload("../../character_actor.gd")
 var world := SubViewport.new()
 var fighters := []
+var live := false
+var trail_color := Color("78dcff")
 var model
 var clock := 0.
 var weapon := "sword"
@@ -32,7 +34,7 @@ func layer(parent,id:String,x:float,y:float,z:float,width:float) -> Sprite3D:
 	c.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	return c
 
-func fighter(kind:int,x:float,floor_y:float,width:float) -> void:
+func fighter(kind:int,x:float,floor_y:float,width:float) -> Dictionary:
 	var anchor := Node3D.new()
 	world.add_child(anchor)
 	anchor.position = Vector3(x,-floor_y,0)
@@ -51,7 +53,9 @@ func fighter(kind:int,x:float,floor_y:float,width:float) -> void:
 	var hand := Node3D.new()
 	torso.add_child(hand)
 	hand.position = Vector3(64,68,0) if kind==0 else Vector3(-62,66,0)
-	var held := layer(hand,weapon if kind==0 else ["","axe","axe","ember_core"][kind],29,29,2,114)
+	var held: Sprite3D
+	if kind < 4:
+		held = layer(hand,weapon if kind==0 else ["","axe","axe","ember_core"][kind],29,29,2,114)
 	if kind==0:
 		hero_blade = held
 		shield = layer(torso,"shield",-12,49,3,77)
@@ -60,16 +64,17 @@ func fighter(kind:int,x:float,floor_y:float,width:float) -> void:
 		held.position = Vector3(-4,37,2)
 		held.pixel_size *= .29
 		held.modulate = Color("7cff88")
-	else:
+	elif held:
 		held.flip_h = true
 		held.position.x *= -1
 		held.pixel_size *= .73
-	fighters.append({"kind":kind,"rig":rig,"torso":torso,"hand":hand,"sprite":c,"dead":false,"action":null})
+	fighters.append({"anchor":anchor,"kind":kind,"rig":rig,"torso":torso,"hand":hand,"sprite":c,"dead":false,"action":null})
+	return fighters.back()
 
 func equip(id:String) -> void:
 	weapon = id
 	hero_blade.texture = S.art(id)
-	hero_blade.pixel_size = (132. if id=="polearm" else 114.)/hero_blade.texture.get_width()
+	hero_blade.pixel_size = (132. if id in ["polearm","storm"] else 114.)/hero_blade.texture.get_width()
 
 func _process(dt:float) -> void:
 	clock += dt
@@ -103,19 +108,22 @@ func animate(i:int,move:String) -> void:
 	rig.visible = true
 	for item in f.torso.find_children("*","Sprite3D",true,false):
 		item.modulate.a = 1.
-	if i==0 and shield:
+	if not live and f.kind==0 and shield:
 		shield.position = Vector3(-12,49,3)
 	var t := rig.create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	f.action = t
 	match move:
 		"attack":
-			t.tween_property(hand,"rotation:z",sign_x*.96,.14)
-			t.parallel().tween_property(rig,"position:x",-sign_x*(15 if fighters.size()>1 else 62),.14)
+			t.tween_property(hand,"rotation:z",sign_x*.96,.08)
+			t.parallel().tween_property(rig,"position:x",-sign_x*(15 if fighters.size()>1 else 62),.08)
 			t.tween_callback(swing.bind(rig,sign_x))
-			t.tween_property(hand,"rotation:z",-sign_x*1.25,.13)
-			t.parallel().tween_property(rig,"position:x",sign_x*(43 if fighters.size()>1 else -46),.13)
-			t.parallel().tween_property(rig,"rotation:z",-sign_x*.13,.13)
-			if fighters.size()>1:
+			t.tween_property(hand,"rotation:z",-sign_x*1.05,.12)
+			var reach := 43 if fighters.size()>1 else -46
+			if live and f.kind==0:
+				reach = 18
+			t.parallel().tween_property(rig,"position:x",sign_x*reach,.12)
+			t.parallel().tween_property(rig,"rotation:z",-sign_x*.13,.12)
+			if not live and fighters.size()>1:
 				var target := 1 if i==0 else 0
 				t.tween_callback(animate.bind(target,"hit"))
 		"block":
@@ -139,7 +147,7 @@ func animate(i:int,move:String) -> void:
 			for item in f.torso.find_children("*","Sprite3D",true,false):
 				if item!=f.sprite:
 					t.parallel().tween_property(item,"modulate:a",0.,.42)
-			t.tween_callback(rig.hide)
+			t.tween_callback(f.anchor.hide if live else rig.hide)
 			return
 	t.tween_property(rig,"position",Vector3.ZERO,.29)
 	t.parallel().tween_property(rig,"rotation:z",0.,.29)
@@ -185,7 +193,7 @@ func swing(rig:Node3D,side:float) -> void:
 			var a := lerpf(1.82,-.63,u)
 			var dir := Vector3(side*cos(a),sin(a),0)
 			for edge in 2:
-				var tint := Color("78dcff") if edge==0 else S.WHITE
+				var tint := trail_color if edge==0 else S.WHITE
 				tint.a = sin(PI*u)*(.16 if edge==0 else .9)
 				mesh.surface_set_color(tint)
 				mesh.surface_add_vertex(Vector3(61*side,68,6)+dir*(101.-band*14.+edge*(14.-band*9.)*sin(u*PI)))

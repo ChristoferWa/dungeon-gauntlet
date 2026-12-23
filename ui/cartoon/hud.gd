@@ -67,3 +67,33 @@ func update_enemy(i:int,title:String,ratio:float,seconds:float,counter:String) -
 	e.text.text = "%s   %.1fs" % [counter.to_upper(),maxf(seconds,0)]
 	e.text.add_theme_color_override("font_color",S.GOLD if counter=="block" else Color("75eaff"))
 	e.warning.modulate = Color.WHITE if seconds>1. else Color(1,.75+.25*cos(seconds*18),.75)
+
+func add_target(at:Vector2, feet:Vector3, select:Callable) -> void:
+	add_enemy(at)
+	var e:Dictionary = enemies.back()
+	e.buttons = []
+	for rect in [Rect2(at,Vector2(146,82)),Rect2(feet.x-feet.z*.5,feet.y-feet.z,feet.z,feet.z)]:
+		var b := BaseButton.new()
+		S.put(self,b,rect)
+		b.pressed.connect(select)
+		e.buttons.append(b)
+	e.bar.mouse_filter = MOUSE_FILTER_IGNORE
+
+func clear_targets() -> void:
+	for e in enemies:
+		for node in [e.tag,e.bar,e.warning]+e.buttons:
+			node.queue_free()
+	enemies.clear()
+
+func refresh_target(i:int, foe:Dictionary, selected:bool, enabled:bool, imminent:bool) -> void:
+	var e:Dictionary = enemies[i]
+	var alive:bool = enabled and foe.hp>0
+	for node in [e.tag,e.bar,e.warning]+e.buttons:
+		node.visible = alive
+	if alive:
+		e.tag.add_theme_color_override("font_color",S.GOLD if selected else S.WHITE)
+		var counter := "interrupt" if foe.magic else "block"
+		if not imminent and foe.magic:
+			counter = "casting"
+		e.text.add_theme_font_size_override("font_size",17 if imminent else 15)
+		update_enemy(i,foe.name,foe.hp/foe.max,foe.timer,counter)

@@ -35,24 +35,23 @@ var whirlwind_hits := 0
 var whirlwind_timer := 0.0
 var wrath_extension := 0.0
 const Actor = preload("res://character_actor.gd")
-const VFX = preload("res://ui/combat_vfx.gd")
-const WeaponTrail = preload("res://equipment/trail.gd")
+
 const VisualAbility = preload("res://ui/cartoon/skill.gd")
 const CartoonSkin = preload("res://ui/cartoon/skin.gd")
 const CartoonLayer = preload("res://characters/cartoon_layer.gd")
 const CartoonHud = preload("res://ui/cartoon/hud.gd")
 const CartoonInventory = preload("res://ui/cartoon/inventory.gd")
 var cartoon_hud: Control
-var cartoon_canvas: Node2D
+var cartoon_canvas := preload("res://ui/cartoon/stage.gd").new()
 var hud_snapshot: Dictionary = {}
 var pause_layer: CanvasLayer
 const VisualMap = preload("res://ui/cartoon/map.gd")
 const VisualReward = preload("res://ui/cartoon/reward.gd")
 const VisualEquipment = preload("res://ui/visuals/equipment_card.gd")
 const Forge = preload("res://equipment/forge.gd")
-const UltimateEffects = preload("res://characters/ultimates.gd")
-var ultimate_fx: Node3D
-var current_trail: MeshInstance3D
+
+var hero_visual: CartoonLayer
+
 const SpellOrb = preload("res://ui/spell_orb.gd")
 const ABILITY_NAMES = ["Cleave","Block","Pummel","Execute","Wrath","Slam"]
 const ABILITY_CD = [9.0,9.0,7.0,7.0,25.0,12.0]
@@ -72,13 +71,9 @@ var gear: Dictionary = {}
 var deaths_pending: int = 0
 var gear_power: float = 0
 var gear_hp: float = 0
-var cast_bars: Array[Label3D] = []
-var cast_warning: Label
-var gear_label: Label
-var cast_progress: ProgressBar
+
 var ability_colors = [Color("#f18a4d"),Color("#55b9ff"),Color("#d4ac69"),Color("#e35b69"),Color("#f3cf65"),Color("#98bfff")]
 const GEAR = [{"slot":"weapon","id":"cleaver","name":"Bone Cleaver","damage":8,"health":0},{"slot":"weapon","id":"eclipse","name":"Runic Greatsword","damage":14,"health":0},{"slot":"helmet","id":"barbute","name":"Iron Helm","damage":0,"health":20},{"slot":"helmet","id":"horns","name":"Horned War Helm","damage":2,"health":32},{"slot":"shoulders","id":"spikes","name":"Iron Pauldrons","damage":2,"health":15},{"slot":"shoulders","id":"wings","name":"Boneguard Shoulders","damage":4,"health":24}]
-
 
 var hp: float = 100
 var max_hp: float = 100
@@ -91,20 +86,20 @@ var shield: float = 0
 var auto_timer: float = 0
 const SFX = preload("res://ui/combat_audio.gd")
 var audio: Node
-var target_progress: Array[ProgressBar] = []
+
 var cooldowns: Array[float] = [0.0,0.0,0.0,0.0,0.0]
 var foes: Array[Dictionary] = []
 var selected: int = 0
 var active: bool = false
 var hero: Node3D
 var camera: Camera3D
-var hud: Label
+
 var status: Label
-var health: ProgressBar
+
 var buttons: Array[BaseButton] = []
-var targets: HBoxContainer
+
 var rewards: VBoxContainer
-var target_buttons: Array[Button] = []
+
 var elapsed: float = 0
 var save_path = "user://record.save"
 
@@ -161,35 +156,33 @@ func build_room() -> void:
 	var presentation := CanvasLayer.new()
 	presentation.layer = 0
 	add_child(presentation)
-	cartoon_canvas = Node2D.new()
+	cartoon_canvas.live = true
+	cartoon_canvas.size = Vector2(480,800)
 	presentation.add_child(cartoon_canvas)
 	room = preload("res://environments/dungeon.tscn").instantiate()
 	add_child(room)
 	camera = room.get("camera")
 	home = room.call("hero_spawn")
 	hero = character(false,false)
-	ultimate_fx = UltimateEffects.new()
-	hero.add_child(ultimate_fx)
+	hero_visual = hero.get_node("CartoonLayer")
 	hero.position = home
-	room.call("add_shadow",hero)
 	room.connect("path_selected",on_path_selected)
 	room.connect("encounter_ready",next_wave)
 	room.connect("chest_opened",show_gear_rewards)
 
-func character(skeleton: bool, boss: bool, kind: String = "Skeleton") -> Node3D:
+func character(skeleton: bool, boss: bool, kind: String = "Bonecrawler", placement := Vector3(118,495,177)) -> Node3D:
 	var n = Actor.new()
+	n.hide()
 	add_child(n)
 	n.setup("Warrior" if not skeleton else kind)
 	if not skeleton:
 		n.scale = Vector3(0.84,1.14,0.87)
 	elif kind not in ["Flesh Hound","Broodmother"]:
 		n.scale = n.scale * Vector3(0.88,1.10,0.88)
-	if kind not in ["Flesh Hound","Broodmother"] or not skeleton:
-		var visual := CartoonLayer.new()
-		n.add_child(visual)
-		visual.name = "CartoonLayer"
-		visual.attach(n,"Warrior" if not skeleton else kind,cartoon_canvas)
-		n.get("rig").hide()
+	var visual := CartoonLayer.new()
+	visual.name = "CartoonLayer"
+	n.add_child(visual)
+	visual.attach("Warrior" if not skeleton else kind,cartoon_canvas,placement)
 	return n
 
 func build_ui() -> void:
@@ -204,31 +197,7 @@ func build_ui() -> void:
 	root.add_child(cartoon_hud)
 	cartoon_hud.size = Vector2(480,800)
 	cartoon_hud.command.connect(cartoon_command)
-	hud = Label.new()
-	root.add_child(hud)
-	hud.hide()
 	status = CartoonSkin.label(root,"",Rect2(12,115,456,30),16)
-	cast_warning = CartoonSkin.label(root,"",Rect2(12,145,456,50),20,Color("#ff956b"))
-	cast_progress = ProgressBar.new()
-	root.add_child(cast_progress)
-	cast_progress.position = Vector2(100,195)
-	cast_progress.size = Vector2(280,10)
-	cast_progress.max_value = 1.0
-	cast_progress.show_percentage = false
-	cast_warning.hide()
-	cast_progress.hide()
-	health = ProgressBar.new()
-	root.add_child(health)
-	health.hide()
-	gear_label = Label.new()
-	root.add_child(gear_label)
-	gear_label.hide()
-	targets = HBoxContainer.new()
-	root.add_child(targets)
-	targets.position = Vector2(12,530)
-	targets.size = Vector2(456,65)
-	targets.alignment = BoxContainer.ALIGNMENT_CENTER
-	targets.add_theme_constant_override("separation",8)
 	rewards = VBoxContainer.new()
 	root.add_child(rewards)
 	rewards.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -243,7 +212,12 @@ func rebuild_cartoon_loadout() -> void:
 	for i in range(6):
 		if unlocked.has(i):
 			entries.append({"id":ability_key(i),"ultimate":i==4})
-	cartoon_hud.loadout.set_loadout(entries,90 if entries.size()<=4 else 66)
+	var extent := 90 if entries.size()<=4 else 66
+	cartoon_hud.loadout.set_loadout(entries,extent)
+	for entry in entries:
+		var button = cartoon_hud.loadout.slots[entry.id]
+		var caption: String = {"block":"Shield Block","slam":"Shield Slam"}.get(entry.id,entry.id.capitalize())
+		CartoonSkin.label(button,caption,Rect2(-4,extent+1,extent+8,26),16 if extent==90 else 12)
 
 func ability_key(i: int) -> String:
 	return "whirlwind" if i==4 and ultimate=="Whirlwind" else ABILITY_NAMES[i].to_lower()
@@ -258,11 +232,7 @@ func start_run() -> void:
 		if is_instance_valid(f.node):
 			f.node.free()
 	foes.clear()
-	cast_bars.clear()
-	target_buttons.clear()
-	target_progress.clear()
-	for child in targets.get_children():
-		child.queue_free()
+	cartoon_hud.clear_targets()
 	gear.clear()
 	backpack.clear()
 	owned_relics.clear()
@@ -278,10 +248,8 @@ func start_run() -> void:
 	if is_instance_valid(hero):
 		hero.free()
 	hero = character(false,false)
-	ultimate_fx = UltimateEffects.new()
-	hero.add_child(ultimate_fx)
+	hero_visual = hero.get_node("CartoonLayer")
 	hero.position = home
-	room.call("add_shadow",hero)
 	room.call("load_biome",&"cave")
 	hp = 100
 	max_hp = 100
@@ -313,33 +281,36 @@ func next_wave() -> void:
 	reset_attack()
 	deaths_pending = 0
 	hero.call("idle")
-	cast_bars.clear()
+	cartoon_hud.clear_targets()
 	for f in foes:
 		if is_instance_valid(f.node):
 			f.node.queue_free()
 	foes.clear()
-	for child in targets.get_children():
-		child.queue_free()
-	target_buttons.clear()
-	target_progress.clear()
 	wave += 1
 	var boss = room_kind == "boss"
+	hero_visual.base.x = 94 if boss else 118
+	hero_visual.stride(0.)
 	var count = 1 if boss else (3 if room_kind=="elite" else mini(3,1+wave%3))
 	for i in range(count):
 		var kinds = ["Bonecrawler","Flesh Hound","Grave Hexer"] if room.get("biome")==&"cave" else ["Crypt Guard","Grave Hexer","Bonecrawler"]
 		var kind: String = ("Broodmother" if room.get("biome")==&"cave" else "Bone King") if boss else kinds[(i+wave-1)%3]
-		var n = character(true,boss,kind)
+		# x, baseline and width in the same 480x800 space as the approved stage.
+		var feet := Vector3(351,481,147)
+		var tag := Vector2(325,260)
+		if boss:
+			feet = Vector3(374,480,192)
+			tag = Vector2(278,136)
+		elif i>0:
+			feet = Vector3(267,301,100)
+			tag = Vector2(154,114)
+			if count==3:
+				feet = Vector3(214 if i==1 else 385,291,90)
+				tag = Vector2(feet.x-75,114)
+		if count==3 and i==0:
+			feet = Vector3(351,521,132)
+			tag = Vector2(325,297)
+		var n = character(true,boss,kind,feet)
 		n.position = room.call("enemy_spawns",count)[i]
-		room.call("add_shadow",n)
-		var marker = Label3D.new()
-		n.add_child(marker)
-		marker.position = Vector3(0,2.4,0)
-		marker.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		marker.font_size = 42
-		marker.outline_size = 12
-		marker.modulate = Color("#ff925c")
-		marker.hide()
-		cast_bars.append(marker)
 		var life = (65.0+wave*11.0)*(3.0 if boss else (1.35 if room_kind=="elite" else 1.0))
 		var magic: bool = kind in ["Grave Hexer","Bone King"]
 		var period: float = 4.8 if magic else (2.9 if kind=="Flesh Hound" else 3.8)
@@ -349,31 +320,13 @@ func next_wave() -> void:
 			foes[i]["attack_index"] = 0
 			foes[i]["enraged"] = false
 			configure_boss_attack(foes[i],true)
-		var b = Button.new()
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size.y = 42
-		b.add_theme_font_size_override("font_size",13)
-		b.pressed.connect(select_target.bind(i))
-		var column = VBoxContainer.new()
-		column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		targets.add_child(column)
-		column.add_child(b)
-		var bar = ProgressBar.new()
-		bar.max_value = 1.0
-		bar.show_percentage = false
-		bar.custom_minimum_size.y = 8
-		var fill = StyleBoxFlat.new()
-		fill.bg_color = Color("#b58aff") if magic else Color("#ffad55")
-		bar.add_theme_stylebox_override("fill",fill)
-		column.add_child(bar)
-		target_progress.append(bar)
-		target_buttons.append(b)
+		cartoon_hud.add_target(tag,feet,select_target.bind(i))
 	selected = 0
 	cooldowns = [0.0,0.0,0.0,0.0,0.0]
 	shield = 0
 	auto_timer = 0.7
 	active = true
-	status.text = "Tap a target. Watch for the danger warning."
+	status.text = ""
 	rewards.hide()
 
 func select_target(i: int) -> void:
@@ -395,21 +348,7 @@ func apply_hit(i: int, amount: float) -> void:
 	var n = f.node
 	n.hit()
 	cartoon_motion(n,"hit")
-	var flash = ball(self,n.position+Vector3(0,1.2,0),Vector3(0.8,0.8,0.8),Color("#ff9b43"),true)
-	var t = create_tween()
-	t.tween_property(flash,"scale",Vector3.ONE*0.05,0.25)
-	t.tween_callback(flash.queue_free)
-	impact_sparks(n.position+Vector3(0,1.2,0),Color("#ffb44c"),6)
-	var label = Label3D.new()
-	add_child(label)
-	label.position = n.position+Vector3(0,2.3,0)
-	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	label.text = str(int(amount))
-	label.font_size = 64
-	label.modulate = Color("#ffcf76")
-	var lt = create_tween()
-	lt.tween_property(label,"position:y",label.position.y+0.8,0.65)
-	lt.tween_callback(label.queue_free)
+	n.get_node("CartoonLayer").number(int(amount))
 	if f.hp <= 0:
 		if owns_relic("bloodstone"):
 			hp = minf(max_hp,hp+5.0)
@@ -438,13 +377,12 @@ func use_ability(i: int) -> void:
 			cooldowns = [0.0,0.0,0.0,0.0,0.0]
 		if ultimate=="Wrath":
 			wrath_left = 8.0
-			ultimate_fx.call("start_wrath")
+			hero_visual.start_wrath()
 			wrath_extension = 0.0
-			VFX.burst(self,hero.position,Color("#ffb338"),2.8,18)
 		else:
 			reset_attack()
 			hero.call("idle")
-			ultimate_fx.call("start_whirlwind")
+			hero_visual.start_whirlwind()
 			whirlwind_hits = 4
 			whirlwind_timer = 0.0
 			if has_legendary("storm"):
@@ -458,22 +396,18 @@ func use_ability(i: int) -> void:
 	cooldowns[cd_index] = [9.0,9.0,7.0,7.0,12.0][cd_index]*(1.0-cooldown_bonus/100.0)
 	match i:
 		0:
-			VFX.burst(self,hero.position,Color("#ffc36b"),1.9,10)
 			for j in range(foes.size()):
 				queue_attack(j,power*2*ability_multiplier(0),0)
 		1:
 			shield = 4*ability_multiplier(1)
-			VFX.guard(self,hero)
 			cartoon_motion(hero,"block")
 			status.text = "Shield Block!"
 			audio.play_sound("block")
 		2:
 			interrupt_target()
-			pulse(foes[selected].node.position,Color("#8ce8ff"),1.3)
 			queue_attack(selected,power*ability_multiplier(2),2)
 		3:
 			var f = foes[selected]
-			pulse(f.node.position,Color("#ff4359"),1.7)
 			queue_attack(selected,power*(4 if f.hp/f.max<0.35 else 1.5)*ability_multiplier(3),3)
 
 		5:
@@ -486,8 +420,8 @@ func _process(delta: float) -> void:
 		wrath_cooldown = maxf(0,wrath_cooldown-delta)
 	if active:
 		wrath_left = maxf(0,wrath_left-delta)
-		if wrath_left<=0 and whirlwind_hits==0 and ultimate_fx.get("active")!="":
-			ultimate_fx.call("stop")
+		if wrath_left<=0 and whirlwind_hits==0 and hero_visual.active!="":
+			hero_visual.stop()
 		if whirlwind_hits>0:
 			whirlwind_timer -= delta
 			if whirlwind_timer<=0:
@@ -511,28 +445,22 @@ func _process(delta: float) -> void:
 		elif alive > 0:
 			update_enemy_attacks(delta)
 
-	hud.text = "DUNGEON GAUNTLET  v%s\n%s  ·  Encounter %d  |  Best %d" % [version,"Hollow Caverns" if room.get("biome")==&"cave" else "Forgotten Crypt",wave,best]
+	cartoon_canvas.visible = active or phase in ["dead","travel","path"]
+	status.position.y = 545 if active else 115
+	if phase=="travel":
+		hero_visual.travel(camera.unproject_position(hero.global_position))
 	var snapshot: Dictionary = {"hp":hp,"maximum":max_hp,"rage":rage,"act":act,"encounter":wave,"gold":gold}
 	if snapshot!=hud_snapshot:
 		cartoon_hud.set_hero(snapshot,hud_snapshot.is_empty())
 		hud_snapshot = snapshot
 	update_telegraphs()
-	gear_label.text = "Act %d  |  Gold %d  |  Gear %d  |  DMG %d" % [act,gold,gear.size(),int(power)]
-	health.max_value = max_hp
-	health.value = hp
-	for i in range(target_buttons.size()):
-		var f = foes[i]
-		target_buttons[i].get_parent().visible = f.hp>0 and active
-		target_buttons[i].text = "%s\n%d HP" % [f.name,int(f.hp)]
-		target_buttons[i].modulate = Color.WHITE if i==selected else Color(.77,.77,.88)
-		target_buttons[i].disabled = f.hp<=0 or not active
 	for i in range(6):
 		var key := ability_key(i)
 		if not cartoon_hud.loadout.slots.has(key):
 			continue
 		var cd_index: int = 4 if i==5 else i
 		var left: float = wrath_cooldown if i==4 else cooldowns[cd_index]
-		var unavailable: bool = not active or left>0 or (i==4 and (rage<100 or wrath_left>0 or whirlwind_hits>0))
+		var unavailable: bool = not active or (i==4 and (rage<100 or wrath_left>0 or whirlwind_hits>0))
 		cartoon_hud.loadout.slots[key].update_state(left,ABILITY_CD[i]*(1.0 if i==4 else 1.0-cooldown_bonus/100.0),rage/100.0,unavailable)
 	cartoon_hud.loadout.visible = active
 	update_camera_impact(delta)
@@ -544,7 +472,7 @@ func clear_rewards() -> void:
 	rewards.show()
 
 func finish_wave() -> void:
-	ultimate_fx.call("stop")
+	hero_visual.stop()
 	active = false
 	phase = "reward"
 	var earned_gold: int = 35 if room_kind=="elite" else (60 if room_kind=="boss" else 15)
@@ -603,13 +531,12 @@ func style_rarity(b: Button,tier: int) -> void:
 	panel.set_corner_radius_all(8)
 	b.add_theme_stylebox_override("normal",panel)
 
-
 func game_over() -> void:
-	ultimate_fx.call("stop")
+	hero_visual.stop()
 	active = false
 	phase = "dead"
 	reset_attack()
-	hero.call("idle")
+	cartoon_motion(hero,"die")
 	status.text = "GAME OVER — Cleared %d encounters" % (wave-1)
 	clear_rewards()
 	var b = Button.new()
@@ -636,28 +563,8 @@ func fantasy_theme() -> Theme:
 	theme.set_color("font_color","Label",Color("#f3deb7"))
 	return theme
 
-func impact_sparks(pos: Vector3, color: Color, count: int) -> void:
-	for i in range(count):
-		var spark = ball(self,pos,Vector3(0.12,0.12,0.12),color,true)
-		var dest = pos + Vector3(randf_range(-0.7,0.7),randf_range(0.2,0.9),randf_range(-0.6,0.6))
-		var tween = create_tween().set_parallel(true)
-		tween.tween_property(spark,"position",dest,0.28)
-		tween.tween_property(spark,"scale",Vector3.ONE*0.01,0.28)
-		tween.chain().tween_callback(spark.queue_free)
-
-func pulse(pos: Vector3, color: Color, radius: float) -> void:
-	var ring = Node3D.new()
-	add_child(ring)
-	ring.position = pos + Vector3(0,0.12,0)
-	for i in range(18):
-		var angle = TAU*i/18.0
-		ball(ring,Vector3(cos(angle),0,sin(angle)),Vector3(0.25,0.14,0.25),color,true)
-	var tween = create_tween()
-	tween.tween_property(ring,"scale",Vector3(radius,0.15,radius),0.35)
-	tween.tween_callback(ring.queue_free)
-
 func reset_attack() -> void:
-	stop_weapon_trail()
+	hero_visual.stride(0.)
 	if attack_tween and attack_tween.is_running():
 		attack_tween.kill()
 	attack_queue.clear()
@@ -690,33 +597,32 @@ func play_next_attack() -> void:
 		attack_busy = true
 		hero.rotation.y = atan2(direction.x,direction.z)
 		hero.call("run")
+		hero_visual.aim_at(target.get_node("CartoonLayer"))
 		attack_tween = create_tween()
-		attack_tween.tween_property(hero,"position",contact,0.19).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		attack_tween.tween_method(hero_visual.stride,0.,1.,.19).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		attack_tween.parallel().tween_property(hero,"position",contact,0.19).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		attack_tween.tween_callback(func():
+			hero_visual.prepare_swing(request.effect)
 			hero.call("idle")
 			hero.call("attack")
-			cartoon_motion(hero,"attack")
-			start_weapon_trail(int(request.effect)))
+			cartoon_motion(hero,"attack"))
 		attack_tween.tween_interval(0.20)
 		attack_tween.tween_callback(resolve_contact.bind(i,float(request.damage),int(request.effect)))
 		attack_tween.tween_interval(0.06)
-		attack_tween.tween_callback(stop_weapon_trail)
 		attack_tween.tween_callback(func(): hero.call("run"))
-		attack_tween.tween_property(hero,"position",home,0.20).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		attack_tween.tween_method(hero_visual.stride,1.,0.,.20).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		attack_tween.parallel().tween_property(hero,"position",home,0.20).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		attack_tween.tween_callback(end_attack)
 		return
 
 func resolve_contact(i: int, damage: float, effect: int = -1) -> void:
 	if not active or i >= foes.size() or foes[i].hp<=0:
 		return
-	var target: Node3D = foes[i].node
-	VFX.strike(self,hero.position,target.position,effect)
 	camera_impact = maxf(camera_impact,0.12 if effect==4 else (0.075 if effect>=0 else 0.025))
 	audio.play_sound(["cleave","block","pummel","execute","wrath","slam"][effect] if effect>=0 else "hit")
 	apply_hit(i,damage)
 
 func end_attack() -> void:
-	stop_weapon_trail()
 	hero.call("idle")
 	attack_busy = false
 	hero.rotation.y = PI
@@ -728,6 +634,7 @@ func interrupt_target() -> void:
 	var f: Dictionary = foes[selected]
 	if f.hp > 0 and f.magic and f.timer <= warning_window(f):
 		cancel_enemy_cast(f)
+		cartoon_motion(f.node,"hit")
 		status.text = "Interrupted: " + f.name
 		audio.play_sound("interrupt")
 		if has_legendary("spellbreaker"):
@@ -755,7 +662,6 @@ func update_enemy_attacks(delta: float) -> void:
 		var damage: float = (5.0+wave*1.3)*(1.55 if f.magic else 1.0)
 		if boss_attack:
 			damage = max_hp*float(f.damage_fraction)*(1.12 if f.enraged else 1.0)
-			VFX.burst(self,hero.position,Color("#b178ff") if magic_hit else Color("#ff6944"),1.8,18)
 			camera_impact = .16 if not blocked else .06
 		if blocked:
 			damage *= .2
@@ -765,8 +671,7 @@ func update_enemy_attacks(delta: float) -> void:
 			damage *= .9
 		hp = maxf(0,hp-damage*(1.0-armor_bonus/100.0))
 		hero.call("hit")
-		cartoon_motion(hero,"hit")
-		impact_sparks(hero.position+Vector3.UP,Color("#8fdfff") if blocked else Color("#bd83ff") if f.magic else Color("#ff6262"),8)
+		cartoon_motion(hero,"block" if blocked else "hit")
 		audio.play_sound("block" if blocked else "magic" if f.magic else "hit")
 		status.text = ("BLOCKED: " if blocked else "")+attack_name+" — %d damage" % roundi(damage*(1.0-armor_bonus/100.0))
 		if boss_attack:
@@ -780,34 +685,18 @@ func update_enemy_attacks(delta: float) -> void:
 				phoenix_used = true
 				hp = max_hp*.25
 				status.text = "Phoenix Feather — revived!"
-				VFX.burst(self,hero.position,Color("#ffbc57"),1.8,20)
 				continue
 			game_over()
 			return
 
 func update_telegraphs() -> void:
-	cast_warning.hide()
-	cast_progress.hide()
-	for i in range(cast_bars.size()):
-		var f: Dictionary = foes[i]
-		var marker = cast_bars[i]
-		var warning: bool = active and f.hp > 0 and f.timer <= warning_window(f)
-		marker.visible = warning
-		target_progress[i].visible = active and f.hp > 0
-		target_progress[i].value = clampf(1.0-f.timer/float(f.period),0.0,1.0)
-		if warning:
-			marker.text = "%.1fs" % maxf(0,f.timer) if f.get("boss",false) else ("CAST !" if f.magic else "HIT !")
-			marker.modulate = Color("#c59aff") if f.magic else Color("#ffad55")
-			marker.scale = Vector3.ONE*(1.0+sin(elapsed*15.0)*0.12)
-			if i == selected:
-				cast_warning.show()
-				var counter: String = ("PUMMEL / SLAM" if unlocked.has(5) else "PUMMEL") if f.magic else "SHIELD BLOCK"
-				if f.get("boss",false):
-					cast_warning.text = "%s — %.1fs\n%s" % [f.attack_name,maxf(0,f.timer),counter]
-					cast_progress.show()
-					cast_progress.value = clampf(1.0-f.timer/warning_window(f),0.0,1.0)
-				else:
-					cast_warning.text = counter
+	for i in foes.size():
+		var f := foes[i]
+		var imminent: bool = f.timer <= warning_window(f)
+		cartoon_hud.refresh_target(i,f,i==selected,active,imminent)
+		if active and f.hp>0 and f.get("boss",false) and imminent:
+			var interrupt := "Pummel / Slam" if unlocked.has(5) else "Pummel"
+			status.text = "%s  •  %s" % [f.attack_name,interrupt if f.magic else "Shield Block"]
 
 func on_path_selected(side: int) -> void:
 	if phase != "path":
@@ -860,6 +749,10 @@ func equip_reward(i: int) -> void:
 	if not hero.call("equip",item.slot,item.id):
 		status.text = "Equipment unavailable — choose another item"
 		return
+	if item.slot=="weapon":
+		hero_visual.equip_weapon(item.id)
+	else:
+		hero_visual.suppress_original()
 	phase = "travel"
 	var previous: Dictionary = gear.get(item.slot,{})
 	var delta_damage: float = float(item.damage)-float(previous.get("damage",0))
@@ -871,7 +764,6 @@ func equip_reward(i: int) -> void:
 	hp = clampf(hp+maxf(delta_health,0),1,max_hp)
 	gear_power += delta_damage
 	gear_hp += delta_health
-	pulse(hero.position,Color("#ffd67c"),1.7)
 	rewards.hide()
 	begin_travel(pending_side,pending_destination)
 
@@ -918,27 +810,6 @@ func update_camera_impact(delta: float) -> void:
 	camera_impact = move_toward(camera_impact,0.0,delta*.55)
 	camera.h_offset = sin(elapsed*72.0)*camera_impact
 	camera.v_offset = cos(elapsed*57.0)*camera_impact*.45
-
-func start_weapon_trail(effect: int) -> void:
-	stop_weapon_trail()
-	if hero.has_node("CartoonLayer"):
-		return
-	if wrath_left>0 or whirlwind_hits>0:
-		return
-	# The current character adapter exposes the animated weapon pivot.
-	var anchor = hero.get("weapon")
-	if not is_instance_valid(anchor) or not anchor is Node3D:
-		return
-	var trail = WeaponTrail.new()
-	add_child(trail)
-	trail.configure(anchor,str(hero.get("grip")),effect)
-	current_trail = trail
-
-func stop_weapon_trail() -> void:
-	if is_instance_valid(current_trail):
-		current_trail.call("stop_recording")
-	current_trail = null
-
 
 func show_map() -> void:
 	active = false
@@ -1088,11 +959,10 @@ func equip_item(item: Dictionary) -> bool:
 	var damage_delta: float = float(item.damage)-float(previous.get("damage",0))
 	var health_delta: float = float(item.health)-float(previous.get("health",0))
 	gear[item.slot] = item
-	if hero.has_node("CartoonLayer"):
-		var visual := hero.get_node("CartoonLayer")
-		visual.call("suppress_original")
-		if item.slot=="weapon":
-			visual.call("equip_weapon",str(item.id))
+	if item.slot=="weapon":
+		hero_visual.equip_weapon(item.id)
+	else:
+		hero_visual.suppress_original()
 	power += damage_delta
 	max_hp += health_delta
 	# Equipment swapping must never produce repeatable free healing.
@@ -1186,7 +1056,8 @@ func refresh_ultimate_button() -> void:
 	rebuild_cartoon_loadout()
 
 func whirlwind_pulse() -> void:
-	VFX.burst(self,hero.position,Color("#9adfff"),2.4,16)
+	cartoon_canvas.swing(hero_visual.fighter.rig,1.)
+	cartoon_canvas.swing(hero_visual.fighter.rig,-1.)
 	audio.play_sound("cleave")
 	for i in range(foes.size()):
 		if foes[i].hp<=0:
@@ -1195,7 +1066,6 @@ func whirlwind_pulse() -> void:
 		if has_legendary("worldbreaker"):
 			amount += power*.35
 		apply_hit(i,amount)
-
 
 func close_inventory_layer() -> void:
 	if is_instance_valid(inventory_layer):
@@ -1376,7 +1246,6 @@ func cartoon_inspect_relic(id: String) -> void:
 	panel.add_child(art)
 	inventory_label(panel,"Consumed this run" if id=="phoenix_feather" and phoenix_used else str(relic.description))
 	inventory_button(panel,"Back",open_inventory)
-
 
 func inspect_equipped(slot: String) -> void:
 	var panel := inventory_panel("EQUIPPED")
