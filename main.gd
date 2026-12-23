@@ -39,6 +39,7 @@ const VFX = preload("res://ui/combat_vfx.gd")
 const WeaponTrail = preload("res://equipment/trail.gd")
 const VisualAbility = preload("res://ui/cartoon/skill.gd")
 const CartoonSkin = preload("res://ui/cartoon/skin.gd")
+const CartoonLayer = preload("res://characters/cartoon_layer.gd")
 const CartoonHud = preload("res://ui/cartoon/hud.gd")
 const CartoonInventory = preload("res://ui/cartoon/inventory.gd")
 var cartoon_hud: Control
@@ -177,6 +178,11 @@ func character(skeleton: bool, boss: bool, kind: String = "Skeleton") -> Node3D:
 		n.scale = Vector3(0.84,1.14,0.87)
 	elif kind not in ["Flesh Hound","Broodmother"]:
 		n.scale = n.scale * Vector3(0.88,1.10,0.88)
+	if kind not in ["Flesh Hound","Broodmother","Bone King"] or not skeleton:
+		var visual := CartoonLayer.new()
+		n.add_child(visual)
+		visual.name = "CartoonLayer"
+		visual.attach(n,"Warrior" if not skeleton else kind)
 	return n
 
 func build_ui() -> void:
@@ -414,6 +420,7 @@ func apply_hit(i: int, amount: float) -> void:
 		hp = minf(max_hp,hp+actual_damage*.03)
 	var n = f.node
 	n.hit()
+	cartoon_motion(n,"hit")
 	var flash = ball(self,n.position+Vector3(0,1.2,0),Vector3(0.8,0.8,0.8),Color("#ff9b43"),true)
 	var t = create_tween()
 	t.tween_property(flash,"scale",Vector3.ONE*0.05,0.25)
@@ -439,6 +446,7 @@ func apply_hit(i: int, amount: float) -> void:
 		n.death_finished.connect(on_enemy_death_finished,CONNECT_ONE_SHOT)
 		audio.play_sound("death")
 		n.die()
+		cartoon_motion(n,"die")
 		for j in range(foes.size()):
 			if foes[j].hp>0:
 				selected=j
@@ -482,6 +490,7 @@ func use_ability(i: int) -> void:
 		1:
 			shield = 4*ability_multiplier(1)
 			VFX.guard(self,hero)
+			cartoon_motion(hero,"block")
 			status.text = "Shield Block!"
 			audio.play_sound("block")
 		2:
@@ -706,6 +715,7 @@ func play_next_attack() -> void:
 		attack_tween.tween_callback(func():
 			hero.call("idle")
 			hero.call("attack")
+			cartoon_motion(hero,"attack")
 			start_weapon_trail(int(request.effect)))
 		attack_tween.tween_interval(0.20)
 		attack_tween.tween_callback(resolve_contact.bind(i,float(request.damage),int(request.effect)))
@@ -759,6 +769,7 @@ func update_enemy_attacks(delta: float) -> void:
 		var boss_attack: bool = f.get("boss",false)
 		var attack_name: String = f.get("attack_name",f.name)
 		f.node.attack()
+		cartoon_motion(f.node,"cast" if f.magic else "attack")
 		var blocked: bool = not f.magic and shield > 0
 		var magic_hit: bool = f.magic
 		var damage: float = (5.0+wave*1.3)*(1.55 if f.magic else 1.0)
@@ -774,6 +785,7 @@ func update_enemy_attacks(delta: float) -> void:
 			damage *= .9
 		hp = maxf(0,hp-damage*(1.0-armor_bonus/100.0))
 		hero.call("hit")
+		cartoon_motion(hero,"hit")
 		impact_sparks(hero.position+Vector3.UP,Color("#8fdfff") if blocked else Color("#bd83ff") if f.magic else Color("#ff6262"),8)
 		audio.play_sound("block" if blocked else "magic" if f.magic else "hit")
 		status.text = ("BLOCKED: " if blocked else "")+attack_name+" — %d damage" % roundi(damage*(1.0-armor_bonus/100.0))
@@ -929,6 +941,8 @@ func update_camera_impact(delta: float) -> void:
 
 func start_weapon_trail(effect: int) -> void:
 	stop_weapon_trail()
+	if hero.has_node("CartoonLayer"):
+		return
 	if wrath_left>0 or whirlwind_hits>0:
 		return
 	# The current character adapter exposes the animated weapon pivot.
@@ -1094,6 +1108,8 @@ func equip_item(item: Dictionary) -> bool:
 	var damage_delta: float = float(item.damage)-float(previous.get("damage",0))
 	var health_delta: float = float(item.health)-float(previous.get("health",0))
 	gear[item.slot] = item
+	if item.slot=="weapon" and hero.has_node("CartoonLayer"):
+		hero.get_node("CartoonLayer").call("equip_weapon",str(item.id))
 	power += damage_delta
 	max_hp += health_delta
 	# Equipment swapping must never produce repeatable free healing.
@@ -1512,3 +1528,8 @@ func resume_combat() -> void:
 	if is_instance_valid(pause_layer):
 		pause_layer.queue_free()
 	pause_layer = null
+
+func cartoon_motion(actor: Node3D,move: String) -> void:
+	var visual := actor.get_node_or_null("CartoonLayer")
+	if is_instance_valid(visual):
+		visual.call("animate",move)
