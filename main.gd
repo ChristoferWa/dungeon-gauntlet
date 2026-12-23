@@ -251,7 +251,7 @@ func build_ui() -> void:
 	rewards.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	rewards.offset_left = -220
 	rewards.offset_right = 220
-	rewards.offset_top = -110
+	rewards.offset_top = -160
 	rewards.hide()
 
 func start_run() -> void:
@@ -259,6 +259,16 @@ func start_run() -> void:
 		start_layer.queue_free()
 		start_layer = null
 	phase = "combat"
+	reset_attack()
+	for f in foes:
+		if is_instance_valid(f.node):
+			f.node.free()
+	foes.clear()
+	cast_bars.clear()
+	target_buttons.clear()
+	target_progress.clear()
+	for child in targets.get_children():
+		child.queue_free()
 	gear.clear()
 	backpack.clear()
 	owned_relics.clear()
@@ -518,7 +528,7 @@ func _process(delta: float) -> void:
 		var left: float = wrath_cooldown if i==4 else cooldowns[cd_index]
 		buttons[i].visible = unlocked.has(i)
 		var unavailable: bool = not active or left>0 or (i==4 and (rage<100 or wrath_left>0 or whirlwind_hits>0))
-		buttons[i].call("update_state",left,ABILITY_CD[i],rage/100.0,unavailable)
+		buttons[i].call("update_state",left,ABILITY_CD[i]*(1.0 if i==4 else 1.0-cooldown_bonus/100.0),rage/100.0,unavailable)
 	update_camera_impact(delta)
 
 func clear_rewards() -> void:
@@ -546,14 +556,14 @@ func finish_wave() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation",4)
 	rewards.add_child(row)
-	row.position.x = -65
+	row.position.x = 0
 	for offer in boon_offers:
 		var card := VisualReward.new()
 		row.add_child(card)
 		card.size = Vector2(144,304)
 		var unit := "%" if offer.id in ["armor","cooldown"] else ""
 		card.configure({"id":offer.id,"name":offer.name,"rarity":Forge.TIERS[offer.rarity],"stat":"+%d%s" % [offer.value,unit],"effect":str(offer.id).capitalize(),"art":offer.id})
-		card.selected.connect(func(_id: String): take_boon.call_deferred(offer))
+		card.selected.connect(on_visual_boon_selected)
 
 func take_boon(offer: Dictionary) -> void:
 	if phase != "reward":
@@ -964,7 +974,7 @@ func show_map() -> void:
 	hint.text = "Choose a connected room"
 	var bag_button := Button.new()
 	background.add_child(bag_button)
-	bag_button.position = Vector2(365,12)
+	bag_button.position = Vector2(365,52)
 	bag_button.size = Vector2(106,42)
 	bag_button.text = "Bag %d/%d" % [backpack.size(),BAG_CAPACITY]
 	bag_button.pressed.connect(open_inventory)
@@ -1253,7 +1263,7 @@ func comparison(parent: Container,item: Dictionary) -> void:
 	for key in item.get("affixes",{}):
 		affix_lines.append("+%d%% %s" % [item.affixes[key],key])
 	var info := {"id":item.id,"name":item.name,"type":item.get("family",item.slot),"rarity":Forge.TIERS[int(item.rarity)],"stats":{"Damage":item.damage,"HP":item.health},"affixes":affix_lines,"legendary":legendary_description(str(item.get("legendary","")))}
-	var old := {} if previous.is_empty() else {"name":previous.name,"stats":{"Damage":previous.damage,"HP":previous.health}}
+	var old: Dictionary = {} if previous.is_empty() else {"name":previous.name,"stats":{"Damage":previous.damage,"HP":previous.health}}
 	visual.configure(info,old)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation",10)
@@ -1455,8 +1465,16 @@ func configure_boss_attack(f: Dictionary, first: bool) -> void:
 
 func cancel_enemy_cast(f: Dictionary) -> void:
 	if f.get("boss",false):
+		var remaining: float = maxf(0,float(f.timer))
 		f.attack_index += 1
 		configure_boss_attack(f,false)
+		f.timer += remaining
 	else:
 		f.timer = f.period+.8
 		f.warned = false
+
+func on_visual_boon_selected(id: String) -> void:
+	for offer in boon_offers:
+		if offer.id==id:
+			take_boon.call_deferred(offer)
+			return
