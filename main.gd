@@ -37,9 +37,15 @@ var wrath_extension := 0.0
 const Actor = preload("res://character_actor.gd")
 const VFX = preload("res://ui/combat_vfx.gd")
 const WeaponTrail = preload("res://equipment/trail.gd")
-const VisualAbility = preload("res://ui/visuals/ability_button.gd")
-const VisualMap = preload("res://ui/visuals/dungeon_map.gd")
-const VisualReward = preload("res://ui/visuals/reward_card.gd")
+const VisualAbility = preload("res://ui/cartoon/skill.gd")
+const CartoonSkin = preload("res://ui/cartoon/skin.gd")
+const CartoonHud = preload("res://ui/cartoon/hud.gd")
+const CartoonInventory = preload("res://ui/cartoon/inventory.gd")
+var cartoon_hud: Control
+var hud_snapshot: Dictionary = {}
+var pause_layer: CanvasLayer
+const VisualMap = preload("res://ui/cartoon/map.gd")
+const VisualReward = preload("res://ui/cartoon/reward.gd")
 const VisualEquipment = preload("res://ui/visuals/equipment_card.gd")
 const Forge = preload("res://equipment/forge.gd")
 const UltimateEffects = preload("res://characters/ultimates.gd")
@@ -181,16 +187,22 @@ func build_ui() -> void:
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.theme = fantasy_theme()
+	cartoon_hud = CartoonHud.new()
+	root.add_child(cartoon_hud)
+	cartoon_hud.size = Vector2(480,800)
+	cartoon_hud.loadout.hide()
+	cartoon_hud.command.connect(cartoon_command)
 	var top = VBoxContainer.new()
 	root.add_child(top)
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	top.offset_left = 12
 	top.offset_right = -12
-	top.offset_top = 12
+	top.offset_top = 117
 	hud = Label.new()
 	hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hud.add_theme_font_size_override("font_size",22)
 	top.add_child(hud)
+	hud.hide()
 	status = Label.new()
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	status.add_theme_font_size_override("font_size",17)
@@ -231,6 +243,7 @@ func build_ui() -> void:
 	life_fill.set_corner_radius_all(7)
 	health.add_theme_stylebox_override("fill",life_fill)
 	bottom.add_child(health)
+	health.hide()
 	gear_label = Label.new()
 	gear_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	gear_label.add_theme_font_size_override("font_size",12)
@@ -242,16 +255,17 @@ func build_ui() -> void:
 		var b = VisualAbility.new()
 		b.custom_minimum_size = Vector2(68,68)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(b)
+		b.size = Vector2(68,68)
 		b.configure(ABILITY_NAMES[i].to_lower(),false,i==4)
 		b.pressed.connect(use_ability.bind(i))
-		row.add_child(b)
 		buttons.append(b)
 	rewards = VBoxContainer.new()
 	root.add_child(rewards)
 	rewards.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	rewards.offset_left = -220
 	rewards.offset_right = 220
-	rewards.offset_top = -160
+	rewards.offset_top = -180
 	rewards.hide()
 
 func start_run() -> void:
@@ -515,6 +529,10 @@ func _process(delta: float) -> void:
 			update_enemy_attacks(delta)
 
 	hud.text = "DUNGEON GAUNTLET  v%s\n%s  ·  Encounter %d  |  Best %d" % [version,"Hollow Caverns" if room.get("biome")==&"cave" else "Forgotten Crypt",wave,best]
+	var snapshot := {"hp":hp,"maximum":max_hp,"rage":rage,"act":act,"encounter":wave,"gold":gold}
+	if snapshot!=hud_snapshot:
+		cartoon_hud.set_hero(snapshot,hud_snapshot.is_empty())
+		hud_snapshot = snapshot
 	update_telegraphs()
 	gear_label.text = "Act %d  |  Gold %d  |  Gear %d  |  DMG %d" % [act,gold,gear.size(),int(power)]
 	health.max_value = max_hp
@@ -560,9 +578,9 @@ func finish_wave() -> void:
 	for offer in boon_offers:
 		var card := VisualReward.new()
 		row.add_child(card)
-		card.size = Vector2(144,304)
+		card.size = Vector2(144,334)
 		var unit := "%" if offer.id in ["armor","cooldown"] else ""
-		card.configure({"id":offer.id,"name":offer.name,"rarity":Forge.TIERS[offer.rarity],"stat":"+%d%s" % [offer.value,unit],"effect":str(offer.id).capitalize(),"art":offer.id})
+		card.configure({"id":offer.id,"name":offer.name,"rarity":offer.rarity,"stat":"+%d%s" % [offer.value,unit],"effect":str(offer.id).capitalize(),"art":offer.id})
 		card.selected.connect(on_visual_boon_selected)
 
 func take_boon(offer: Dictionary) -> void:
@@ -613,9 +631,10 @@ func game_over() -> void:
 
 func fantasy_theme() -> Theme:
 	var theme = Theme.new()
+	theme.default_font = CartoonSkin.FONT
 	for state in ["normal","hover","pressed","disabled","focus"]:
 		var style = StyleBoxFlat.new()
-		style.bg_color = Color("#252338") if state == "normal" else Color("#41354a")
+		style.bg_color = CartoonSkin.PANEL if state == "normal" else Color("#514a78")
 		if state == "disabled":
 			style.bg_color = Color("#191923")
 		style.border_color = Color("#9c7951") if state != "disabled" else Color("#51495b")
@@ -876,7 +895,8 @@ func show_start_screen() -> void:
 	var background = ColorRect.new()
 	start_layer.add_child(background)
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	background.color = Color("#10101a")
+	background.color = CartoonSkin.INK
+	CartoonSkin.pic(background,"cover",Rect2(0,0,480,800),true).modulate = Color(.55,.55,.65)
 	background.mouse_filter = Control.MOUSE_FILTER_STOP
 	var center = CenterContainer.new()
 	background.add_child(center)
@@ -938,7 +958,8 @@ func show_map() -> void:
 	var background := ColorRect.new()
 	map_layer.add_child(background)
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	background.color = Color("#17151e")
+	background.color = CartoonSkin.INK
+	CartoonSkin.pic(background,"valley",Rect2(0,0,480,800),true).modulate = Color(.33,.33,.43)
 	var title_label := Label.new()
 	background.add_child(title_label)
 	title_label.position = Vector2(12,12)
@@ -950,22 +971,8 @@ func show_map() -> void:
 	background.add_child(graph)
 	graph.position = Vector2(0,85)
 	graph.size = Vector2(480,650)
-	var choices: Array = dungeon.available()
-	var entries: Array = []
-	var connections: Array = []
-	for node in dungeon.nodes:
-		var state := "unavailable"
-		if node.id==dungeon.current_id:
-			state = "current"
-		elif dungeon.visited.has(node.id):
-			state = "visited"
-		elif choices.has(node.id):
-			state = "available"
-		entries.append({"id":str(node.id),"kind":"mystery" if node.type=="event" else node.type,"at":map_position(node),"state":state})
-		for next_id in node.next:
-			connections.append([str(node.id),str(next_id)])
-	graph.set_graph(entries,connections,0)
-	graph.destination_requested.connect(func(id: String): choose_node(int(id)))
+	graph.display(dungeon.snapshot())
+	graph.destination_requested.connect(choose_node)
 	var hint := Label.new()
 	background.add_child(hint)
 	hint.position = Vector2(10,745)
@@ -1311,40 +1318,45 @@ func inspect_offer(item: Dictionary) -> void:
 func open_inventory() -> void:
 	if phase!="map" and not (phase=="item_offer" and shop_mode):
 		return
-	var panel := inventory_panel("INVENTORY")
-	inventory_label(panel,"Gold %d   |   Backpack %d/%d" % [gold,backpack.size(),BAG_CAPACITY])
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	panel.add_child(scroll)
-	var list := VBoxContainer.new()
-	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(list)
-	inventory_label(list,"EQUIPPED")
-	for slot in ["weapon","helmet","shoulders","chest","shield","cape"]:
-		var item: Dictionary = gear.get(slot,{})
-		if item.is_empty():
-			inventory_label(list,slot.capitalize()+": Starting equipment")
-		else:
-			var b := inventory_button(list,slot.capitalize()+": "+item_title(item),inspect_equipped.bind(slot))
-			style_rarity(b,int(item.rarity))
-	inventory_label(list,"RELICS · %d" % owned_relics.size())
-	if owned_relics.is_empty():
-		inventory_label(list,"No relics collected")
-	for id in owned_relics:
-		var relic: Dictionary = Relics.find_relic(id)
-		var description: String = relic.description
-		if id=="phoenix_feather" and phoenix_used:
-			description = "Consumed this run"
-		inventory_label(list,str(relic.name)+"\n"+description,Color(Loot.COLORS[int(relic.rarity)]))
-	inventory_label(list,"BACKPACK")
-	if backpack.is_empty():
-		inventory_label(list,"No spare equipment")
+	close_inventory_layer()
+	inventory_layer = CanvasLayer.new()
+	inventory_layer.layer = 18
+	add_child(inventory_layer)
+	var background := ColorRect.new()
+	inventory_layer.add_child(background)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.color = CartoonSkin.INK
+	var view := CartoonInventory.new()
+	background.add_child(view)
+	view.size = Vector2(480,800)
+	view.display(gear,backpack,owned_relics,gold)
+	view.inspected.connect(cartoon_inspect_item)
+	view.relic_requested.connect(cartoon_inspect_relic)
+	CartoonSkin.label(background,"INVENTORY",Rect2(12,14,330,48),28)
+	CartoonSkin.button(background,"Close",Rect2(150,737,180,49),close_inventory_layer)
+
+func cartoon_inspect_item(item: Dictionary) -> void:
 	for i in range(backpack.size()):
-		var item: Dictionary = backpack[i]
-		var b := inventory_button(list,item_title(item),inspect_backpack.bind(i))
-		style_rarity(b,int(item.rarity))
-	inventory_button(panel,"Close",close_inventory_layer)
+		if is_same(backpack[i],item):
+			inspect_backpack.call_deferred(i)
+			return
+	for slot in gear:
+		if is_same(gear[slot],item):
+			inspect_equipped.call_deferred(slot)
+			return
+
+func cartoon_inspect_relic(id: String) -> void:
+	var relic: Dictionary = Relics.find_relic(id)
+	var panel := inventory_panel(str(relic.name))
+	var art := TextureRect.new()
+	art.texture = CartoonSkin.art(id)
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	art.custom_minimum_size = Vector2(220,220)
+	panel.add_child(art)
+	inventory_label(panel,"Consumed this run" if id=="phoenix_feather" and phoenix_used else str(relic.description))
+	inventory_button(panel,"Back",open_inventory)
+
 
 func inspect_equipped(slot: String) -> void:
 	var panel := inventory_panel("EQUIPPED")
@@ -1478,3 +1490,25 @@ func on_visual_boon_selected(id: String) -> void:
 		if offer.id==id:
 			take_boon.call_deferred(offer)
 			return
+
+func cartoon_command(action: String) -> void:
+	if action=="inventory":
+		open_inventory()
+	elif action=="pause" and phase=="combat" and active and not is_instance_valid(pause_layer):
+		pause_layer = CanvasLayer.new()
+		pause_layer.layer = 25
+		pause_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+		add_child(pause_layer)
+		var bg := ColorRect.new()
+		pause_layer.add_child(bg)
+		bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		bg.color = Color(0.06,0.05,0.12,.94)
+		CartoonSkin.label(bg,"PAUSED",Rect2(0,280,480,70),38)
+		CartoonSkin.button(bg,"Resume",Rect2(120,380,240,64),resume_combat,true)
+		get_tree().paused = true
+
+func resume_combat() -> void:
+	get_tree().paused = false
+	if is_instance_valid(pause_layer):
+		pause_layer.queue_free()
+	pause_layer = null
