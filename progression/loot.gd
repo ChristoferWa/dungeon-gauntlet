@@ -21,6 +21,7 @@ const MULTIPLIERS := [1.0,1.7,2.5,3.8,5.5]
 const FAMILIES := ["Sword","Axe","Polearm"]
 const AFFIXES := ["Cleave","Execute","Pummel","Slam","Wrath","Whirlwind","Block"]
 var rng := RandomNumberGenerator.new()
+var rarity_bonus := 0.0
 
 func _init() -> void:
 	rng.randomize()
@@ -31,7 +32,7 @@ func rarity(source: String) -> int:
 	for i in range(weights.size()):
 		roll -= int(weights[i])
 		if roll <= 0:
-			return i
+			return mini(4,i+1) if i<4 and rng.randf()<rarity_bonus else i
 	return 0
 
 func boons(source: String) -> Array[Dictionary]:
