@@ -1,0 +1,10 @@
+Dungeon Gauntlet | Unintegrated 3D studies
+Base model Armored King by Calviking073
+https://sketchfab.com/3d-models/armored-king-e3978fb660cf47278485d44eeba488ef
+CC Attribution https://creativecommons.org/licenses/by/4.0/
+Adapted from the supplied Blender source. New helmet and shoulder geometry, modified colors, UVs and materials, removed plume. Original rig and animation clips retained. Confirm source provenance before release.
+The three GLBs are standalone character studies. Weapons shown in the previews are separate and are not bundled.
+Preview sword and shield from Free Stylized Weapons V1 by HotstrikeStudio
+https://sketchfab.com/3d-models/free-stylized-weapons-v1-3dff7fc1f1ec420d85740b9891bfea8b
+CC Attribution https://creativecommons.org/licenses/by/4.0/
+Adapted material setup, scale and mounting for preview.
