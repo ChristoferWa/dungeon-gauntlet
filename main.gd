@@ -15,6 +15,11 @@ var cooldown_bonus := 0.0
 var armor_bonus := 0.0
 var map_layer: CanvasLayer
 var shop_mode := false
+var ultimate := ""
+var wrath_left := 0.0
+var whirlwind_hits := 0
+var whirlwind_timer := 0.0
+var wrath_extension := 0.0
 const Actor = preload("res://character_actor.gd")
 const VFX = preload("res://ui/combat_vfx.gd")
 const WeaponTrail = preload("res://ui/weapon_trail.gd")
@@ -248,6 +253,11 @@ func start_run() -> void:
 	act = 1
 	gold = 0
 	unlocked = [1,2]
+	ultimate = ""
+	wrath_left = 0.0
+	whirlwind_hits = 0
+	wrath_extension = 0.0
+	refresh_ultimate_button()
 	rage_bonus = 0.0
 	cooldown_bonus = 0.0
 	armor_bonus = 0.0
@@ -255,6 +265,8 @@ func start_run() -> void:
 	show_map()
 
 func next_wave() -> void:
+	wrath_left = 0.0
+	whirlwind_hits = 0
 	phase = "combat"
 	reset_attack()
 	deaths_pending = 0
@@ -344,6 +356,9 @@ func apply_hit(i: int, amount: float) -> void:
 	lt.tween_property(label,"position:y",label.position.y+0.8,0.65)
 	lt.tween_callback(label.queue_free)
 	if f.hp <= 0:
+		if wrath_left>0 and has_legendary("bloodrage") and wrath_extension<6.0:
+			wrath_left += 2.0
+			wrath_extension += 2.0
 		deaths_pending += 1
 		n.death_finished.connect(on_enemy_death_finished,CONNECT_ONE_SHOT)
 		audio.play_sound("death")
@@ -357,13 +372,24 @@ func use_ability(i: int) -> void:
 	if not active or not unlocked.has(i) or selected >= foes.size() or foes[selected].hp<=0:
 		return
 	if i == 4:
-		if rage < 100 or wrath_cooldown > 0:
+		if rage < 100 or wrath_cooldown > 0 or ultimate=="":
 			return
 		rage = 0
 		wrath_cooldown = 25.0
-		VFX.burst(self,hero.position,Color("#ffb338"),2.8,18)
-		for j in range(foes.size()):
-			queue_attack(j,power*2.5,4)
+		if has_legendary("endless_rage"):
+			cooldowns = [0.0,0.0,0.0,0.0,0.0]
+		if ultimate=="Wrath":
+			wrath_left = 8.0
+			wrath_extension = 0.0
+			VFX.burst(self,hero.position,Color("#ffb338"),2.8,18)
+		else:
+			whirlwind_hits = 4
+			whirlwind_timer = 0.0
+			if has_legendary("storm"):
+				for f in foes:
+					if f.hp>0 and f.magic and f.timer<=1.8:
+						f.timer = f.period+.8
+						f.warned = false
 		return
 	var cd_index: int = 4 if i==5 else i
 	if cooldowns[cd_index]>0:
@@ -397,12 +423,19 @@ func _process(delta: float) -> void:
 	if phase != "menu" and phase != "dead":
 		wrath_cooldown = maxf(0,wrath_cooldown-delta)
 	if active:
+		wrath_left = maxf(0,wrath_left-delta)
+		if whirlwind_hits>0:
+			whirlwind_timer -= delta
+			if whirlwind_timer<=0:
+				whirlwind_timer += 1.0
+				whirlwind_hits -= 1
+				whirlwind_pulse()
 		shield = maxf(0,shield-delta)
 		for i in range(5):
 			cooldowns[i] = maxf(0,cooldowns[i]-delta)
 		auto_timer -= delta
-		if auto_timer<=0 and not attack_busy and attack_queue.is_empty():
-			auto_timer = float(gear.get("weapon",{}).get("speed",0.9))
+		if auto_timer<=0 and not attack_busy and attack_queue.is_empty() and whirlwind_hits==0:
+			auto_timer = float(gear.get("weapon",{}).get("speed",0.9))/(1.3 if wrath_left>0 else 1.0)
 			queue_attack(selected,power)
 			rage = minf(100,rage+8+rage_bonus)
 		var alive = 0
@@ -427,7 +460,7 @@ func _process(delta: float) -> void:
 		var cd_index: int = 4 if i==5 else i
 		var left: float = wrath_cooldown if i==4 else cooldowns[cd_index]
 		buttons[i].visible = unlocked.has(i)
-		var unavailable: bool = not active or left>0 or (i==4 and rage<100)
+		var unavailable: bool = not active or left>0 or (i==4 and (rage<100 or wrath_left>0 or whirlwind_hits>0))
 		buttons[i].call("update_state",left,ABILITY_CD[i],rage/100.0,unavailable)
 	update_camera_impact(delta)
 
@@ -551,6 +584,8 @@ func reset_attack() -> void:
 func queue_attack(i: int, damage: float, effect: int = -1) -> void:
 	if not active or i >= foes.size() or foes[i].hp <= 0:
 		return
+	if wrath_left>0:
+		damage *= 1.0+.5*ability_multiplier(4)
 	attack_queue.append({"index":i,"damage":damage,"effect":effect})
 	play_next_attack()
 
@@ -608,6 +643,8 @@ func interrupt_target() -> void:
 		f.warned = false
 		status.text = "Interrupted: " + f.name
 		audio.play_sound("interrupt")
+		if has_legendary("spellbreaker"):
+			cooldowns[4] = 0.0
 
 func update_enemy_attacks(delta: float) -> void:
 	for f in foes:
@@ -901,7 +938,9 @@ func show_item_choices(source: String,shop: bool) -> void:
 		var details := ""
 		for key in item.affixes:
 			details += "\n+%d%% %s" % [item.affixes[key],key]
-		b.text = "%s %s\n+%d DMG / +%d HP%s%s" % [Loot.NAMES[item.rarity],item.get("family",item.name),item.damage,item.health,details,"\n%d gold"%item.price if shop else ""]
+		if item.has("legendary"):
+			details += "\n"+legendary_description(str(item.legendary))
+		b.text = "%s %s\n+%d DMG / +%d HP%s%s" % [Loot.NAMES[item.rarity],item.name if item.rarity==4 else item.get("family",item.name),item.damage,item.health,details,"\n%d gold"%item.price if shop else ""]
 		b.add_theme_font_size_override("font_size",14)
 		b.custom_minimum_size.y = 75
 		style_rarity(b,item.rarity)
@@ -930,7 +969,7 @@ func take_item(item: Dictionary) -> void:
 	finish_node()
 
 func finish_node() -> void:
-	if phase in ["map","combat","dead","menu"]:
+	if phase in ["map","combat","dead","menu","ability_choice","ultimate_choice"]:
 		return
 	rewards.hide()
 	if room_kind=="elite" or room_kind=="boss":
@@ -945,12 +984,30 @@ func finish_node() -> void:
 			for i in locked:
 				add_choice(ABILITY_NAMES[i],learn_ability.bind(i))
 			return
-	advance_map()
+	after_skill_reward()
 
 func learn_ability(i: int) -> void:
 	if phase!="ability_choice" or unlocked.has(i):
 		return
 	unlocked.append(i)
+	after_skill_reward()
+
+func after_skill_reward() -> void:
+	if room_kind=="boss" and act==1 and ultimate=="":
+		phase = "ultimate_choice"
+		clear_rewards()
+		status.text = "Choose your ultimate"
+		add_choice("Wrath\n+50% damage / +30% speed for 8s",choose_ultimate.bind("Wrath"))
+		add_choice("Whirlwind\n4 area hits over 3s",choose_ultimate.bind("Whirlwind"))
+		return
+	advance_map()
+
+func choose_ultimate(choice: String) -> void:
+	if phase!="ultimate_choice" or choice not in ["Wrath","Whirlwind"]:
+		return
+	ultimate = choice
+	unlocked.append(4)
+	refresh_ultimate_button()
 	advance_map()
 
 func advance_map() -> void:
@@ -964,4 +1021,35 @@ func advance_map() -> void:
 func ability_multiplier(i: int) -> float:
 	var weapon: Dictionary = gear.get("weapon",{})
 	var affixes: Dictionary = weapon.get("affixes",{})
-	return 1.0+float(affixes.get(ABILITY_NAMES[i],0))/100.0
+	var key: String = ultimate if i==4 and ultimate!="" else ABILITY_NAMES[i]
+	return 1.0+float(affixes.get(key,0))/100.0
+
+func has_legendary(id: String) -> bool:
+	for item in gear.values():
+		if item.get("legendary","")==id:
+			return true
+	return false
+
+func legendary_description(id: String) -> String:
+	match id:
+		"bloodrage": return "Wrath kills extend duration"
+		"worldbreaker": return "Whirlwind: extra fire damage"
+		"storm": return "Whirlwind interrupts casts"
+		"spellbreaker": return "Interrupt resets Slam"
+		"endless_rage": return "Ultimate resets other skills"
+	return ""
+
+func refresh_ultimate_button() -> void:
+	var label := "Whirlwind" if ultimate=="Whirlwind" else "Wrath"
+	buttons[4].call("configure",label,ability_colors[4],preload("res://ui/ability_icons.gd").make_icon(4),true)
+
+func whirlwind_pulse() -> void:
+	VFX.burst(self,hero.position,Color("#9adfff"),2.4,16)
+	audio.play_sound("cleave")
+	for i in range(foes.size()):
+		if foes[i].hp<=0:
+			continue
+		var amount := power*ability_multiplier(4)
+		if has_legendary("worldbreaker"):
+			amount += power*.35
+		apply_hit(i,amount)
