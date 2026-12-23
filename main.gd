@@ -15,6 +15,13 @@ var cooldown_bonus := 0.0
 var armor_bonus := 0.0
 var map_layer: CanvasLayer
 var shop_mode := false
+var backpack: Array[Dictionary] = []
+var inventory_layer: CanvasLayer
+var inventory_list: VBoxContainer
+var inventory_return := "map"
+var inventory_selection := -1
+var inventory_details: VBoxContainer
+const BAG_CAPACITY := 24
 var ultimate := ""
 var wrath_left := 0.0
 var whirlwind_hits := 0
@@ -236,6 +243,10 @@ func start_run() -> void:
 		start_layer = null
 	phase = "combat"
 	gear.clear()
+	backpack.clear()
+	if is_instance_valid(inventory_layer):
+		inventory_layer.queue_free()
+		inventory_layer = null
 	gear_power = 0
 	gear_hp = 0
 	if is_instance_valid(hero):
@@ -466,6 +477,7 @@ func _process(delta: float) -> void:
 
 func clear_rewards() -> void:
 	for child in rewards.get_children():
+		rewards.remove_child(child)
 		child.queue_free()
 	rewards.show()
 
@@ -869,6 +881,12 @@ func show_map() -> void:
 	hint.size = Vector2(460,45)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.text = "Choose a connected room"
+	var bag_button := Button.new()
+	background.add_child(bag_button)
+	bag_button.position = Vector2(365,12)
+	bag_button.size = Vector2(106,42)
+	bag_button.text = "Bag %d/%d" % [backpack.size(),BAG_CAPACITY]
+	bag_button.pressed.connect(open_inventory)
 
 func map_position(node: Dictionary) -> Vector2:
 	return Vector2(240 if node.type=="boss" else 83+157*int(node.lane),610-64*int(node.row))
@@ -945,28 +963,48 @@ func show_item_choices(source: String,shop: bool) -> void:
 		b.custom_minimum_size.y = 75
 		style_rarity(b,item.rarity)
 		b.disabled = shop and gold<int(item.price)
-		b.pressed.connect(take_item.bind(item))
+		b.pressed.connect(inspect_offer.bind(item))
 		rewards.add_child(b)
+	if shop:
+		add_choice("Inventory / Sell",open_inventory)
 	add_choice("Continue",finish_node)
 
-func take_item(item: Dictionary) -> void:
-	if phase!="item_offer" or (shop_mode and gold<int(item.price)):
+func take_item(item: Dictionary, equip_now: bool = true) -> void:
+	if phase!="item_offer" or not item_offers.has(item) or (shop_mode and gold<int(item.price)):
 		return
-	if not hero.call("equip",item.slot,item.id):
-		status.text = "Equipment unavailable"
-		return
+	if equip_now:
+		if gear.has(item.slot) and backpack.size()>=BAG_CAPACITY:
+			status.text = "Backpack full — make space first"
+			return
+		if not equip_item(item):
+			return
+	else:
+		if backpack.size()>=BAG_CAPACITY:
+			status.text = "Backpack full"
+			return
+		backpack.append(item)
 	if shop_mode:
 		gold -= int(item.price)
+	close_inventory_layer()
+	finish_node()
+
+func equip_item(item: Dictionary) -> bool:
+	if not hero.call("equip",item.slot,item.id):
+		status.text = "Equipment unavailable"
+		return false
 	var previous: Dictionary = gear.get(item.slot,{})
 	var damage_delta: float = float(item.damage)-float(previous.get("damage",0))
 	var health_delta: float = float(item.health)-float(previous.get("health",0))
 	gear[item.slot] = item
 	power += damage_delta
 	max_hp += health_delta
-	hp = clampf(hp+maxf(0,health_delta),1,max_hp)
+	# Equipment swapping must never produce repeatable free healing.
+	hp = minf(hp,max_hp)
 	gear_power += damage_delta
 	gear_hp += health_delta
-	finish_node()
+	if not previous.is_empty():
+		backpack.append(previous)
+	return true
 
 func finish_node() -> void:
 	if phase in ["map","combat","dead","menu","ability_choice","ultimate_choice"]:
@@ -1053,3 +1091,208 @@ func whirlwind_pulse() -> void:
 		if has_legendary("worldbreaker"):
 			amount += power*.35
 		apply_hit(i,amount)
+
+
+func close_inventory_layer() -> void:
+	if is_instance_valid(inventory_layer):
+		inventory_layer.queue_free()
+	inventory_layer = null
+
+func inventory_panel(heading: String) -> VBoxContainer:
+	close_inventory_layer()
+	inventory_layer = CanvasLayer.new()
+	inventory_layer.layer = 18
+	add_child(inventory_layer)
+	var background := ColorRect.new()
+	inventory_layer.add_child(background)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.color = Color("#17151e")
+	background.mouse_filter = Control.MOUSE_FILTER_STOP
+	var margin := MarginContainer.new()
+	background.add_child(margin)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	for edge in ["left","right","top","bottom"]:
+		margin.add_theme_constant_override("margin_"+edge,12)
+	var panel := VBoxContainer.new()
+	panel.theme = fantasy_theme()
+	panel.add_theme_constant_override("separation",8)
+	margin.add_child(panel)
+	var title_label := Label.new()
+	title_label.text = heading
+	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title_label.add_theme_font_size_override("font_size",22)
+	panel.add_child(title_label)
+	return panel
+
+func inventory_button(parent: Container,label: String,callback: Callable) -> Button:
+	var b := Button.new()
+	b.text = label
+	b.custom_minimum_size.y = 44
+	b.pressed.connect(callback)
+	parent.add_child(b)
+	return b
+
+func inventory_label(parent: Container,value: String,color: Color = Color("#f3deb7")) -> Label:
+	var label := Label.new()
+	label.text = value
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_color_override("font_color",color)
+	parent.add_child(label)
+	return label
+
+func item_title(item: Dictionary) -> String:
+	return str(item.get("name","Empty")) + (" · "+str(item.family) if item.has("family") else "")
+
+func item_summary(item: Dictionary) -> String:
+	if item.is_empty():
+		return "No item equipped"
+	var value := "%s\n+%d DMG   +%d HP" % [item_title(item),item.damage,item.health]
+	if item.has("speed"):
+		value += "\nAttack interval %.2fs" % float(item.speed)
+		value += "  |  %.1f weapon DPS" % (float(item.damage)/float(item.speed))
+	for key in item.get("affixes",{}):
+		value += "\n+%d%% %s" % [item.affixes[key],key]
+	if item.has("legendary"):
+		value += "\n"+legendary_description(str(item.legendary))
+	return value
+
+func comparison(parent: Container,item: Dictionary) -> void:
+	var previous: Dictionary = gear.get(item.slot,{})
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",10)
+	parent.add_child(row)
+	for entry in [previous,item]:
+		var col := VBoxContainer.new()
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.custom_minimum_size.x = 0
+		row.add_child(col)
+		inventory_label(col,"EQUIPPED" if entry==previous else "NEW ITEM")
+		inventory_label(col,item_summary(entry),Color(Loot.COLORS[int(entry.get("rarity",0))]))
+	var damage_delta := int(item.damage)-int(previous.get("damage",0))
+	var health_delta := int(item.health)-int(previous.get("health",0))
+	inventory_label(parent,"Change: %+d DMG   %+d Max HP" % [damage_delta,health_delta])
+	var old_affixes: Dictionary = previous.get("affixes",{})
+	var new_affixes: Dictionary = item.get("affixes",{})
+	var keys: Array = old_affixes.keys()
+	for key in new_affixes:
+		if not keys.has(key):
+			keys.append(key)
+	for key in keys:
+		var difference := int(new_affixes.get(key,0))-int(old_affixes.get(key,0))
+		if difference!=0:
+			inventory_label(parent,"%s: %+d%%" % [key,difference],Color("#6bdc85") if difference>0 else Color("#ff8181"))
+
+func inspect_offer(item: Dictionary) -> void:
+	if phase!="item_offer":
+		return
+	var panel := inventory_panel("COMPARE EQUIPMENT")
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
+	var details := VBoxContainer.new()
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(details)
+	comparison(details,item)
+	inventory_label(details,"Price: %d gold" % int(item.price) if shop_mode else "Choose to equip or keep in your bag")
+	var equip_button := inventory_button(panel,"Buy & equip" if shop_mode else "Equip",take_item.bind(item,true))
+	equip_button.disabled = (shop_mode and gold<int(item.price)) or (gear.has(item.slot) and backpack.size()>=BAG_CAPACITY)
+	var store_button := inventory_button(panel,"Buy & store" if shop_mode else "Keep in backpack",take_item.bind(item,false))
+	store_button.disabled = backpack.size()>=BAG_CAPACITY or (shop_mode and gold<int(item.price))
+	inventory_button(panel,"Back",close_inventory_layer)
+
+func open_inventory() -> void:
+	if phase!="map" and not (phase=="item_offer" and shop_mode):
+		return
+	var panel := inventory_panel("INVENTORY")
+	inventory_label(panel,"Gold %d   |   Backpack %d/%d" % [gold,backpack.size(),BAG_CAPACITY])
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	inventory_label(list,"EQUIPPED")
+	for slot in ["weapon","helmet","shoulders","chest","shield","cape"]:
+		var item: Dictionary = gear.get(slot,{})
+		if item.is_empty():
+			inventory_label(list,slot.capitalize()+": Starting equipment")
+		else:
+			var b := inventory_button(list,slot.capitalize()+": "+item_title(item),inspect_equipped.bind(slot))
+			style_rarity(b,int(item.rarity))
+	inventory_label(list,"BACKPACK")
+	if backpack.is_empty():
+		inventory_label(list,"No spare equipment")
+	for i in range(backpack.size()):
+		var item: Dictionary = backpack[i]
+		var b := inventory_button(list,item_title(item),inspect_backpack.bind(i))
+		style_rarity(b,int(item.rarity))
+	inventory_button(panel,"Close",close_inventory_layer)
+
+func inspect_equipped(slot: String) -> void:
+	var panel := inventory_panel("EQUIPPED")
+	var item: Dictionary = gear.get(slot,{})
+	inventory_label(panel,item_summary(item),Color(Loot.COLORS[int(item.get("rarity",0))]))
+	inventory_button(panel,"Back",open_inventory)
+
+func inspect_backpack(index: int) -> void:
+	if index<0 or index>=backpack.size():
+		return
+	var item: Dictionary = backpack[index]
+	var panel := inventory_panel("COMPARE EQUIPMENT")
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
+	var details := VBoxContainer.new()
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(details)
+	comparison(details,item)
+	inventory_button(panel,"Equip",equip_from_bag.bind(index))
+	if phase=="item_offer" and shop_mode:
+		inventory_button(panel,"Sell for %d gold" % resale_price(item),sell_from_bag.bind(index))
+	inventory_button(panel,"Discard",confirm_discard.bind(index))
+	inventory_button(panel,"Back",open_inventory)
+
+func equip_from_bag(index: int) -> void:
+	if phase!="map" and not (phase=="item_offer" and shop_mode):
+		return
+	if index<0 or index>=backpack.size():
+		return
+	var item: Dictionary = backpack[index]
+	backpack.remove_at(index)
+	if not equip_item(item):
+		backpack.insert(index,item)
+	open_inventory()
+
+func resale_price(item: Dictionary) -> int:
+	return maxi(5, floori(float(item.get("price",20))/2.0))
+
+func sell_from_bag(index: int) -> void:
+	if phase!="item_offer" or not shop_mode or index<0 or index>=backpack.size():
+		return
+	gold += resale_price(backpack[index])
+	backpack.remove_at(index)
+	refresh_shop_buttons()
+	open_inventory()
+
+func refresh_shop_buttons() -> void:
+	# Keep the original offers; selling must not reroll the merchant.
+	for i in range(item_offers.size()):
+		var b = rewards.get_child(i)
+		if b is Button:
+			b.disabled = gold<int(item_offers[i].price)
+
+func confirm_discard(index: int) -> void:
+	if index<0 or index>=backpack.size():
+		return
+	var panel := inventory_panel("DISCARD ITEM?")
+	inventory_label(panel,item_title(backpack[index]))
+	inventory_button(panel,"Discard permanently",discard_from_bag.bind(index))
+	inventory_button(panel,"Cancel",inspect_backpack.bind(index))
+
+func discard_from_bag(index: int) -> void:
+	if index>=0 and index<backpack.size():
+		backpack.remove_at(index)
+	open_inventory()
