@@ -43,6 +43,7 @@ const CartoonLayer = preload("res://characters/cartoon_layer.gd")
 const CartoonHud = preload("res://ui/cartoon/hud.gd")
 const CartoonInventory = preload("res://ui/cartoon/inventory.gd")
 var cartoon_hud: Control
+var cartoon_canvas: Node2D
 var hud_snapshot: Dictionary = {}
 var pause_layer: CanvasLayer
 const VisualMap = preload("res://ui/cartoon/map.gd")
@@ -157,6 +158,11 @@ func light_at(pos: Vector3, color: Color, energy: float) -> void:
 	l.omni_range = 6
 
 func build_room() -> void:
+	var presentation := CanvasLayer.new()
+	presentation.layer = 0
+	add_child(presentation)
+	cartoon_canvas = Node2D.new()
+	presentation.add_child(cartoon_canvas)
 	room = preload("res://environments/dungeon.tscn").instantiate()
 	add_child(room)
 	camera = room.get("camera")
@@ -182,7 +188,8 @@ func character(skeleton: bool, boss: bool, kind: String = "Skeleton") -> Node3D:
 		var visual := CartoonLayer.new()
 		n.add_child(visual)
 		visual.name = "CartoonLayer"
-		visual.attach(n,"Warrior" if not skeleton else kind)
+		visual.attach(n,"Warrior" if not skeleton else kind,cartoon_canvas)
+		n.get("rig").hide()
 	return n
 
 func build_ui() -> void:
@@ -1081,8 +1088,11 @@ func equip_item(item: Dictionary) -> bool:
 	var damage_delta: float = float(item.damage)-float(previous.get("damage",0))
 	var health_delta: float = float(item.health)-float(previous.get("health",0))
 	gear[item.slot] = item
-	if item.slot=="weapon" and hero.has_node("CartoonLayer"):
-		hero.get_node("CartoonLayer").call("equip_weapon",str(item.id))
+	if hero.has_node("CartoonLayer"):
+		var visual := hero.get_node("CartoonLayer")
+		visual.call("suppress_original")
+		if item.slot=="weapon":
+			visual.call("equip_weapon",str(item.id))
 	power += damage_delta
 	max_hp += health_delta
 	# Equipment swapping must never produce repeatable free healing.
