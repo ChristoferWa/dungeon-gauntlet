@@ -1,8 +1,49 @@
 extends Node3D
 
+const DungeonMap = preload("res://progression/dungeon_map.gd")
+const Loot = preload("res://progression/loot.gd")
+const Relics = preload("res://progression/relics.gd")
+var owned_relics: Array[String] = []
+var relic_offers: Array[Dictionary] = []
+var phoenix_used := false
+var relic_reward_resolved := false
+const BOSS_WINDUP := 3.2
+const BOSS_FINAL_WINDUP := 2.6
+var dungeon = DungeonMap.new()
+var loot = Loot.new()
+var act := 1
+var gold := 0
+var room_kind := "combat"
+var boon_offers: Array[Dictionary] = []
+var item_offers: Array[Dictionary] = []
+var unlocked: Array[int] = [1,2]
+var rage_bonus := 0.0
+var cooldown_bonus := 0.0
+var armor_bonus := 0.0
+var map_layer: CanvasLayer
+var shop_mode := false
+var backpack: Array[Dictionary] = []
+var inventory_layer: CanvasLayer
+var inventory_list: VBoxContainer
+var inventory_return := "map"
+var inventory_selection := -1
+var inventory_details: VBoxContainer
+const BAG_CAPACITY := 24
+var ultimate := ""
+var wrath_left := 0.0
+var whirlwind_hits := 0
+var whirlwind_timer := 0.0
+var wrath_extension := 0.0
 const Actor = preload("res://character_actor.gd")
 const VFX = preload("res://ui/combat_vfx.gd")
-const WeaponTrail = preload("res://ui/weapon_trail.gd")
+const WeaponTrail = preload("res://equipment/trail.gd")
+const VisualAbility = preload("res://ui/visuals/ability_button.gd")
+const VisualMap = preload("res://ui/visuals/dungeon_map.gd")
+const VisualReward = preload("res://ui/visuals/reward_card.gd")
+const VisualEquipment = preload("res://ui/visuals/equipment_card.gd")
+const Forge = preload("res://equipment/forge.gd")
+const UltimateEffects = preload("res://characters/ultimates.gd")
+var ultimate_fx: Node3D
 var current_trail: MeshInstance3D
 const SpellOrb = preload("res://ui/spell_orb.gd")
 const ABILITY_NAMES = ["Cleave","Block","Pummel","Execute","Wrath","Slam"]
@@ -52,7 +93,7 @@ var camera: Camera3D
 var hud: Label
 var status: Label
 var health: ProgressBar
-var buttons: Array[Button] = []
+var buttons: Array[BaseButton] = []
 var targets: HBoxContainer
 var rewards: VBoxContainer
 var target_buttons: Array[Button] = []
@@ -114,6 +155,8 @@ func build_room() -> void:
 	camera = room.get("camera")
 	home = room.call("hero_spawn")
 	hero = character(false,false)
+	ultimate_fx = UltimateEffects.new()
+	hero.add_child(ultimate_fx)
 	hero.position = home
 	room.call("add_shadow",hero)
 	room.connect("path_selected",on_path_selected)
@@ -196,18 +239,19 @@ func build_ui() -> void:
 	row.add_theme_constant_override("separation",4)
 	bottom.add_child(row)
 	for i in range(6):
-		var b = SpellOrb.new()
+		var b = VisualAbility.new()
+		b.custom_minimum_size = Vector2(68,68)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.configure(ABILITY_NAMES[i],ability_colors[i],preload("res://ui/ability_icons.gd").make_icon(i),i==4)
+		b.configure(ABILITY_NAMES[i].to_lower(),false,i==4)
 		b.pressed.connect(use_ability.bind(i))
 		row.add_child(b)
 		buttons.append(b)
 	rewards = VBoxContainer.new()
 	root.add_child(rewards)
 	rewards.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	rewards.offset_left = -155
-	rewards.offset_right = 155
-	rewards.offset_top = -110
+	rewards.offset_left = -220
+	rewards.offset_right = 220
+	rewards.offset_top = -160
 	rewards.hide()
 
 func start_run() -> void:
@@ -215,12 +259,33 @@ func start_run() -> void:
 		start_layer.queue_free()
 		start_layer = null
 	phase = "combat"
+	reset_attack()
+	for f in foes:
+		if is_instance_valid(f.node):
+			f.node.free()
+	foes.clear()
+	cast_bars.clear()
+	target_buttons.clear()
+	target_progress.clear()
+	for child in targets.get_children():
+		child.queue_free()
 	gear.clear()
+	backpack.clear()
+	owned_relics.clear()
+	relic_offers.clear()
+	phoenix_used = false
+	relic_reward_resolved = false
+	loot.rarity_bonus = 0.0
+	if is_instance_valid(inventory_layer):
+		inventory_layer.queue_free()
+		inventory_layer = null
 	gear_power = 0
 	gear_hp = 0
 	if is_instance_valid(hero):
 		hero.free()
 	hero = character(false,false)
+	ultimate_fx = UltimateEffects.new()
+	hero.add_child(ultimate_fx)
 	hero.position = home
 	room.call("add_shadow",hero)
 	room.call("load_biome",&"cave")
@@ -230,9 +295,26 @@ func start_run() -> void:
 	rage = 0
 	wrath_cooldown = 0
 	wave = 0
-	next_wave()
+	act = 1
+	gold = 0
+	unlocked = [1,2]
+	ultimate = ""
+	wrath_left = 0.0
+	whirlwind_hits = 0
+	wrath_extension = 0.0
+	refresh_ultimate_button()
+	rage_bonus = 0.0
+	cooldown_bonus = 0.0
+	armor_bonus = 0.0
+	dungeon.generate(act,randi())
+	show_map()
 
 func next_wave() -> void:
+	relic_reward_resolved = false
+	if owns_relic("hourglass"):
+		rage = maxf(rage,25.0)
+	wrath_left = 0.0
+	whirlwind_hits = 0
 	phase = "combat"
 	reset_attack()
 	deaths_pending = 0
@@ -247,8 +329,8 @@ func next_wave() -> void:
 	target_buttons.clear()
 	target_progress.clear()
 	wave += 1
-	var boss = wave % 10 == 0
-	var count = 1 if boss else mini(3,1+wave%3)
+	var boss = room_kind == "boss"
+	var count = 1 if boss else (3 if room_kind=="elite" else mini(3,1+wave%3))
 	for i in range(count):
 		var kinds = ["Bonecrawler","Flesh Hound","Grave Hexer"] if room.get("biome")==&"cave" else ["Crypt Guard","Grave Hexer","Bonecrawler"]
 		var kind: String = ("Broodmother" if room.get("biome")==&"cave" else "Bone King") if boss else kinds[(i+wave-1)%3]
@@ -264,10 +346,15 @@ func next_wave() -> void:
 		marker.modulate = Color("#ff925c")
 		marker.hide()
 		cast_bars.append(marker)
-		var life = (65.0+wave*11.0)*(3.0 if boss else 1.0)
+		var life = (65.0+wave*11.0)*(3.0 if boss else (1.35 if room_kind=="elite" else 1.0))
 		var magic: bool = kind in ["Grave Hexer","Bone King"]
 		var period: float = 4.8 if magic else (2.9 if kind=="Flesh Hound" else 3.8)
 		foes.append({"node":n,"hp":life,"max":life,"name":kind,"magic":magic,"period":period,"timer":randf_range(1.9,3.8)+i*.45,"warned":false})
+		if boss:
+			foes[i]["boss"] = true
+			foes[i]["attack_index"] = 0
+			foes[i]["enraged"] = false
+			configure_boss_attack(foes[i],true)
 		var b = Button.new()
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.custom_minimum_size.y = 42
@@ -303,7 +390,14 @@ func apply_hit(i: int, amount: float) -> void:
 	if i >= foes.size() or foes[i].hp <= 0:
 		return
 	var f = foes[i]
+	if owns_relic("execution_seal") and f.hp/f.max<.30:
+		amount *= 1.2
+	if owns_relic("war_banner") and room_kind in ["elite","boss"]:
+		amount *= 1.1
+	var actual_damage := minf(float(f.hp),amount)
 	f.hp = maxf(0,f.hp-amount)
+	if owns_relic("ancient_fang"):
+		hp = minf(max_hp,hp+actual_damage*.03)
 	var n = f.node
 	n.hit()
 	var flash = ball(self,n.position+Vector3(0,1.2,0),Vector3(0.8,0.8,0.8),Color("#ff9b43"),true)
@@ -322,6 +416,11 @@ func apply_hit(i: int, amount: float) -> void:
 	lt.tween_property(label,"position:y",label.position.y+0.8,0.65)
 	lt.tween_callback(label.queue_free)
 	if f.hp <= 0:
+		if owns_relic("bloodstone"):
+			hp = minf(max_hp,hp+5.0)
+		if wrath_left>0 and has_legendary("bloodrage") and wrath_extension<6.0:
+			wrath_left += 2.0
+			wrath_extension += 2.0
 		deaths_pending += 1
 		n.death_finished.connect(on_enemy_death_finished,CONNECT_ONE_SHOT)
 		audio.play_sound("death")
@@ -332,57 +431,80 @@ func apply_hit(i: int, amount: float) -> void:
 				break
 
 func use_ability(i: int) -> void:
-	if not active:
+	if not active or not unlocked.has(i) or selected >= foes.size() or foes[selected].hp<=0:
 		return
 	if i == 4:
-		if rage < 100 or wrath_cooldown > 0:
+		if rage < 100 or wrath_cooldown > 0 or ultimate=="":
 			return
 		rage = 0
 		wrath_cooldown = 25.0
-		VFX.burst(self,hero.position,Color("#ffb338"),2.8,18)
-		for j in range(foes.size()):
-			queue_attack(j,power*2.5,4)
+		if has_legendary("endless_rage"):
+			cooldowns = [0.0,0.0,0.0,0.0,0.0]
+		if ultimate=="Wrath":
+			wrath_left = 8.0
+			ultimate_fx.call("start_wrath")
+			wrath_extension = 0.0
+			VFX.burst(self,hero.position,Color("#ffb338"),2.8,18)
+		else:
+			reset_attack()
+			hero.call("idle")
+			ultimate_fx.call("start_whirlwind")
+			whirlwind_hits = 4
+			whirlwind_timer = 0.0
+			if has_legendary("storm"):
+				for f in foes:
+					if f.hp>0 and f.magic and f.timer<=warning_window(f):
+						cancel_enemy_cast(f)
 		return
 	var cd_index: int = 4 if i==5 else i
 	if cooldowns[cd_index]>0:
 		return
-	cooldowns[cd_index] = [9.0,9.0,7.0,7.0,12.0][cd_index]
+	cooldowns[cd_index] = [9.0,9.0,7.0,7.0,12.0][cd_index]*(1.0-cooldown_bonus/100.0)
 	match i:
 		0:
 			VFX.burst(self,hero.position,Color("#ffc36b"),1.9,10)
 			for j in range(foes.size()):
-				queue_attack(j,power*2,0)
+				queue_attack(j,power*2*ability_multiplier(0),0)
 		1:
-			shield = 4
+			shield = 4*ability_multiplier(1)
 			VFX.guard(self,hero)
 			status.text = "Shield Block!"
 			audio.play_sound("block")
 		2:
 			interrupt_target()
 			pulse(foes[selected].node.position,Color("#8ce8ff"),1.3)
-			queue_attack(selected,power,2)
+			queue_attack(selected,power*ability_multiplier(2),2)
 		3:
 			var f = foes[selected]
 			pulse(f.node.position,Color("#ff4359"),1.7)
-			queue_attack(selected,power*(4 if f.hp/f.max<0.35 else 1.5),3)
+			queue_attack(selected,power*(4 if f.hp/f.max<0.35 else 1.5)*ability_multiplier(3),3)
 
 		5:
 			interrupt_target()
-			queue_attack(selected,power*1.5,5)
+			queue_attack(selected,power*1.5*ability_multiplier(5),5)
 
 func _process(delta: float) -> void:
 	elapsed += delta
 	if phase != "menu" and phase != "dead":
 		wrath_cooldown = maxf(0,wrath_cooldown-delta)
 	if active:
+		wrath_left = maxf(0,wrath_left-delta)
+		if wrath_left<=0 and whirlwind_hits==0 and ultimate_fx.get("active")!="":
+			ultimate_fx.call("stop")
+		if whirlwind_hits>0:
+			whirlwind_timer -= delta
+			if whirlwind_timer<=0:
+				whirlwind_timer += 1.0
+				whirlwind_hits -= 1
+				whirlwind_pulse()
 		shield = maxf(0,shield-delta)
 		for i in range(5):
 			cooldowns[i] = maxf(0,cooldowns[i]-delta)
 		auto_timer -= delta
-		if auto_timer<=0 and not attack_busy and attack_queue.is_empty():
-			auto_timer = 0.9
+		if auto_timer<=0 and not attack_busy and attack_queue.is_empty() and whirlwind_hits==0:
+			auto_timer = float(gear.get("weapon",{}).get("speed",0.9))/(1.3 if wrath_left>0 else 1.0)
 			queue_attack(selected,power)
-			rage = minf(100,rage+8)
+			rage = minf(100,rage+8+rage_bonus+(2.0 if owns_relic("ember_core") else 0.0))
 		var alive = 0
 		for f in foes:
 			if f.hp>0:
@@ -394,7 +516,7 @@ func _process(delta: float) -> void:
 
 	hud.text = "DUNGEON GAUNTLET  v%s\n%s  ·  Encounter %d  |  Best %d" % [version,"Hollow Caverns" if room.get("biome")==&"cave" else "Forgotten Crypt",wave,best]
 	update_telegraphs()
-	gear_label.text = "Gear: %d equipped  |  +%d DMG  +%d HP" % [gear.size(),int(gear_power),int(gear_hp)]
+	gear_label.text = "Act %d  |  Gold %d  |  Gear %d  |  DMG %d" % [act,gold,gear.size(),int(power)]
 	health.max_value = max_hp
 	health.value = hp
 	for i in range(target_buttons.size()):
@@ -404,68 +526,79 @@ func _process(delta: float) -> void:
 	for i in range(6):
 		var cd_index: int = 4 if i==5 else i
 		var left: float = wrath_cooldown if i==4 else cooldowns[cd_index]
-		var unavailable: bool = not active or left>0 or (i==4 and rage<100)
-		buttons[i].call("update_state",left,ABILITY_CD[i],rage/100.0,unavailable)
+		buttons[i].visible = unlocked.has(i)
+		var unavailable: bool = not active or left>0 or (i==4 and (rage<100 or wrath_left>0 or whirlwind_hits>0))
+		buttons[i].call("update_state",left,ABILITY_CD[i]*(1.0 if i==4 else 1.0-cooldown_bonus/100.0),rage/100.0,unavailable)
 	update_camera_impact(delta)
 
 func clear_rewards() -> void:
 	for child in rewards.get_children():
+		rewards.remove_child(child)
 		child.queue_free()
 	rewards.show()
 
 func finish_wave() -> void:
+	ultimate_fx.call("stop")
 	active = false
 	phase = "reward"
+	var earned_gold: int = 35 if room_kind=="elite" else (60 if room_kind=="boss" else 15)
+	gold += roundi(earned_gold*(1.25 if owns_relic("fortune") else 1.0))
+	if room_kind=="boss" and owns_relic("broken_crown"):
+		hp = minf(max_hp,hp+max_hp*.15)
 	if wave>best:
 		best = wave
 		var file = FileAccess.open(save_path,FileAccess.WRITE)
 		if file:
 			file.store_string(str(best))
-	status.text = "VICTORY — Choose an upgrade"
+	status.text = "VICTORY — Choose a blessing"
 	clear_rewards()
-	var options = ["Sharpen Blade: +5 damage","Iron Heart: +20 max HP","Restoration: heal 35 HP","Blood Pact: +9 damage, lose 8 HP","Fortify: +12 max HP and +2 damage"]
-	var ids = [0,1,2,3,4]
-	ids.shuffle()
-	for i in ids.slice(0,3):
-		var b = Button.new()
-		b.text = options[i]
-		b.custom_minimum_size.y = 55
-		b.pressed.connect(reward.bind(i))
-		rewards.add_child(b)
+	boon_offers = loot.boons(room_kind)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",4)
+	rewards.add_child(row)
+	row.position.x = 0
+	for offer in boon_offers:
+		var card := VisualReward.new()
+		row.add_child(card)
+		card.size = Vector2(144,304)
+		var unit := "%" if offer.id in ["armor","cooldown"] else ""
+		card.configure({"id":offer.id,"name":offer.name,"rarity":Forge.TIERS[offer.rarity],"stat":"+%d%s" % [offer.value,unit],"effect":str(offer.id).capitalize(),"art":offer.id})
+		card.selected.connect(on_visual_boon_selected)
 
-func reward(i: int) -> void:
+func take_boon(offer: Dictionary) -> void:
 	if phase != "reward":
 		return
-	match i:
-		0: power += 5
-		1:
-			max_hp += 20
-			hp += 20
-		2: hp = minf(max_hp,hp+35)
-		3:
-			power += 9
-			hp = maxf(1,hp-8)
-		4:
-			max_hp += 12
-			hp += 12
-			power += 2
-	rewards.hide()
-	if wave % 10 == 0:
-		pending_side = 1
-		pending_destination = &"crypt" if room.get("biome")==&"cave" else &"cave"
-		phase = "chest"
-		status.text = "Boss treasure — tap the chest"
-		room.call("show_chest")
-	elif randf() < 0.45:
-		phase = "path"
-		status.text = "Choose your path"
-		room.call("show_paths")
+	phase = "resolved"
+	var value: float = offer.value
+	match offer.id:
+		"damage": power += value
+		"health":
+			max_hp += value
+			hp += value
+		"heal": hp = minf(max_hp,hp+value)
+		"rage": rage_bonus += value
+		"cooldown": cooldown_bonus = minf(40,cooldown_bonus+value)
+		"armor": armor_bonus = minf(45,armor_bonus+value)
+	if room_kind=="elite" or room_kind=="boss":
+		show_item_choices(room_kind,false)
+	elif randf()<.25:
+		show_item_choices("combat",false)
 	else:
-		phase = "path"
-		status.text = "One tunnel ahead"
-		room.call("show_paths",1 if randf()<0.5 else -1)
+		finish_node()
+
+func style_rarity(b: Button,tier: int) -> void:
+	var color := Color(Loot.COLORS[tier])
+	b.add_theme_color_override("font_color",color)
+	var panel := StyleBoxFlat.new()
+	panel.bg_color = Color("#181620")
+	panel.border_color = color
+	panel.set_border_width_all(2)
+	panel.set_corner_radius_all(8)
+	b.add_theme_stylebox_override("normal",panel)
+
 
 func game_over() -> void:
+	ultimate_fx.call("stop")
 	active = false
 	phase = "dead"
 	reset_attack()
@@ -527,6 +660,11 @@ func reset_attack() -> void:
 func queue_attack(i: int, damage: float, effect: int = -1) -> void:
 	if not active or i >= foes.size() or foes[i].hp <= 0:
 		return
+	if whirlwind_hits>0:
+		apply_hit(i,damage)
+		return
+	if wrath_left>0:
+		damage *= 1.0+.5*ability_multiplier(4)
 	attack_queue.append({"index":i,"damage":damage,"effect":effect})
 	play_next_attack()
 
@@ -579,35 +717,60 @@ func interrupt_target() -> void:
 	if selected >= foes.size():
 		return
 	var f: Dictionary = foes[selected]
-	if f.hp > 0 and f.magic and f.timer <= 1.8:
-		f.timer = f.period + 0.8
-		f.warned = false
+	if f.hp > 0 and f.magic and f.timer <= warning_window(f):
+		cancel_enemy_cast(f)
 		status.text = "Interrupted: " + f.name
 		audio.play_sound("interrupt")
+		if has_legendary("spellbreaker"):
+			cooldowns[4] = 0.0
 
 func update_enemy_attacks(delta: float) -> void:
 	for f in foes:
 		if f.hp <= 0:
 			continue
+		if f.get("boss",false) and not f.enraged and f.hp/f.max<=.25:
+			f.enraged = true
+			status.text = "ENRAGE — the boss grows desperate!"
 		f.timer -= delta
-		if f.timer <= 1.8 and not f.warned:
+		if f.timer <= warning_window(f) and not f.warned:
 			f.warned = true
 			audio.play_sound("cast" if f.magic else "warning")
 		if f.timer > 0:
 			continue
-		f.timer = f.period + randf_range(-.25,.25)
-		f.warned = false
+		var boss_attack: bool = f.get("boss",false)
+		var attack_name: String = f.get("attack_name",f.name)
 		f.node.attack()
 		var blocked: bool = not f.magic and shield > 0
+		var magic_hit: bool = f.magic
 		var damage: float = (5.0+wave*1.3)*(1.55 if f.magic else 1.0)
+		if boss_attack:
+			damage = max_hp*float(f.damage_fraction)*(1.12 if f.enraged else 1.0)
+			VFX.burst(self,hero.position,Color("#b178ff") if magic_hit else Color("#ff6944"),1.8,18)
+			camera_impact = .16 if not blocked else .06
 		if blocked:
 			damage *= .2
-		hp = maxf(0,hp-damage)
+			if owns_relic("warding_rune"):
+				rage = minf(100,rage+5.0)
+		if owns_relic("iron_heart"):
+			damage *= .9
+		hp = maxf(0,hp-damage*(1.0-armor_bonus/100.0))
 		hero.call("hit")
 		impact_sparks(hero.position+Vector3.UP,Color("#8fdfff") if blocked else Color("#bd83ff") if f.magic else Color("#ff6262"),8)
 		audio.play_sound("block" if blocked else "magic" if f.magic else "hit")
-		status.text = "Blocked!" if blocked else f.name + " hit you"
+		status.text = ("BLOCKED: " if blocked else "")+attack_name+" — %d damage" % roundi(damage*(1.0-armor_bonus/100.0))
+		if boss_attack:
+			f.attack_index += 1
+			configure_boss_attack(f,false)
+		else:
+			f.timer = f.period + randf_range(-.25,.25)
+			f.warned = false
 		if hp <= 0:
+			if owns_relic("phoenix_feather") and not phoenix_used:
+				phoenix_used = true
+				hp = max_hp*.25
+				status.text = "Phoenix Feather — revived!"
+				VFX.burst(self,hero.position,Color("#ffbc57"),1.8,20)
+				continue
 			game_over()
 			return
 
@@ -617,17 +780,23 @@ func update_telegraphs() -> void:
 	for i in range(cast_bars.size()):
 		var f: Dictionary = foes[i]
 		var marker = cast_bars[i]
-		var warning: bool = active and f.hp > 0 and f.timer <= 1.8
+		var warning: bool = active and f.hp > 0 and f.timer <= warning_window(f)
 		marker.visible = warning
 		target_progress[i].visible = active and f.hp > 0
 		target_progress[i].value = clampf(1.0-f.timer/float(f.period),0.0,1.0)
 		if warning:
-			marker.text = "CAST !" if f.magic else "HIT !"
+			marker.text = "%.1fs" % maxf(0,f.timer) if f.get("boss",false) else ("CAST !" if f.magic else "HIT !")
 			marker.modulate = Color("#c59aff") if f.magic else Color("#ffad55")
 			marker.scale = Vector3.ONE*(1.0+sin(elapsed*15.0)*0.12)
 			if i == selected:
 				cast_warning.show()
-				cast_warning.text = "PUMMEL / SLAM" if f.magic else "SHIELD BLOCK"
+				var counter: String = ("PUMMEL / SLAM" if unlocked.has(5) else "PUMMEL") if f.magic else "SHIELD BLOCK"
+				if f.get("boss",false):
+					cast_warning.text = "%s — %.1fs\n%s" % [f.attack_name,maxf(0,f.timer),counter]
+					cast_progress.show()
+					cast_progress.value = clampf(1.0-f.timer/warning_window(f),0.0,1.0)
+				else:
+					cast_warning.text = counter
 
 func on_path_selected(side: int) -> void:
 	if phase != "path":
@@ -740,6 +909,8 @@ func update_camera_impact(delta: float) -> void:
 
 func start_weapon_trail(effect: int) -> void:
 	stop_weapon_trail()
+	if wrath_left>0 or whirlwind_hits>0:
+		return
 	# The current character adapter exposes the animated weapon pivot.
 	var anchor = hero.get("weapon")
 	if not is_instance_valid(anchor) or not anchor is Node3D:
@@ -753,3 +924,557 @@ func stop_weapon_trail() -> void:
 	if is_instance_valid(current_trail):
 		current_trail.call("stop_recording")
 	current_trail = null
+
+
+func show_map() -> void:
+	active = false
+	phase = "map"
+	rewards.hide()
+	if is_instance_valid(map_layer):
+		map_layer.queue_free()
+	map_layer = CanvasLayer.new()
+	map_layer.layer = 15
+	add_child(map_layer)
+	var background := ColorRect.new()
+	map_layer.add_child(background)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.color = Color("#17151e")
+	var title_label := Label.new()
+	background.add_child(title_label)
+	title_label.position = Vector2(12,12)
+	title_label.size = Vector2(456,65)
+	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title_label.text = "ACT %d — %s\nHP %d/%d   •   Gold %d" % [act,"Hollow Caverns" if act%2==1 else "Forgotten Crypt",int(hp),int(max_hp),gold]
+	title_label.add_theme_font_size_override("font_size",19)
+	var graph := VisualMap.new()
+	background.add_child(graph)
+	graph.position = Vector2(0,85)
+	graph.size = Vector2(480,650)
+	var choices: Array = dungeon.available()
+	var entries: Array = []
+	var connections: Array = []
+	for node in dungeon.nodes:
+		var state := "unavailable"
+		if node.id==dungeon.current_id:
+			state = "current"
+		elif dungeon.visited.has(node.id):
+			state = "visited"
+		elif choices.has(node.id):
+			state = "available"
+		entries.append({"id":str(node.id),"kind":"mystery" if node.type=="event" else node.type,"at":map_position(node),"state":state})
+		for next_id in node.next:
+			connections.append([str(node.id),str(next_id)])
+	graph.set_graph(entries,connections,0)
+	graph.destination_requested.connect(func(id: String): choose_node(int(id)))
+	var hint := Label.new()
+	background.add_child(hint)
+	hint.position = Vector2(10,745)
+	hint.size = Vector2(460,45)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.text = "Choose a connected room"
+	var bag_button := Button.new()
+	background.add_child(bag_button)
+	bag_button.position = Vector2(365,52)
+	bag_button.size = Vector2(106,42)
+	bag_button.text = "Bag %d/%d" % [backpack.size(),BAG_CAPACITY]
+	bag_button.pressed.connect(open_inventory)
+
+func map_position(node: Dictionary) -> Vector2:
+	return Vector2(240 if node.type=="boss" else 83+157*int(node.lane),610-64*int(node.row))
+
+func choose_node(id: int) -> void:
+	if phase!="map" or not dungeon.enter(id):
+		return
+	map_layer.queue_free()
+	map_layer = null
+	room_kind = dungeon.current_type()
+	phase = "room"
+	for f in foes:
+		if is_instance_valid(f.node):
+			f.node.hide()
+	match room_kind:
+		"combat","elite","boss": next_wave()
+		"treasure": show_item_choices("treasure",false)
+		"shop": show_item_choices("shop",true)
+		"campfire":
+			clear_rewards()
+			status.text = "Campfire — Rest or train"
+			add_choice("Rest: heal 30% max HP",campfire_choice.bind(true))
+			add_choice("Train: +3 damage",campfire_choice.bind(false))
+		"event":
+			clear_rewards()
+			status.text = "A mysterious shrine"
+			add_choice("Offer 10 HP for 30 gold",event_choice.bind(true))
+			add_choice("Leave safely",event_choice.bind(false))
+
+func add_choice(label: String,callback: Callable) -> void:
+	var b := Button.new()
+	b.text = label
+	b.custom_minimum_size.y = 55
+	b.pressed.connect(callback)
+	rewards.add_child(b)
+
+func campfire_choice(rest: bool) -> void:
+	if phase!="room" or room_kind!="campfire":
+		return
+	if rest:
+		hp = minf(max_hp,hp+max_hp*.3)
+	else:
+		power += 3
+	finish_node()
+
+func event_choice(accept: bool) -> void:
+	if phase!="room" or room_kind!="event":
+		return
+	if accept:
+		hp = maxf(1,hp-10)
+		gold += 30
+	finish_node()
+
+func show_item_choices(source: String,shop: bool) -> void:
+	phase = "item_offer"
+	shop_mode = shop
+	clear_rewards()
+	status.text = "Merchant — choose one item" if shop else "Choose equipment"
+	item_offers.clear()
+	var bases: Array = GEAR.duplicate()
+	bases.shuffle()
+	for base in bases.slice(0,3):
+		var item: Dictionary = loot.item(base,source,act)
+		item.price = 20+int(item.rarity)*15
+		item_offers.append(item)
+		var b := Button.new()
+		var details := ""
+		for key in item.affixes:
+			details += "\n+%d%% %s" % [item.affixes[key],key]
+		if item.has("legendary"):
+			details += "\n"+legendary_description(str(item.legendary))
+		b.text = "%s %s\n+%d DMG / +%d HP%s%s" % [Loot.NAMES[item.rarity],item.name if item.rarity==4 else item.get("family",item.name),item.damage,item.health,details,"\n%d gold"%item.price if shop else ""]
+		b.add_theme_font_size_override("font_size",14)
+		b.custom_minimum_size.y = 75
+		style_rarity(b,item.rarity)
+		b.disabled = shop and gold<int(item.price)
+		b.pressed.connect(inspect_offer.bind(item))
+		rewards.add_child(b)
+	if shop:
+		add_choice("Inventory / Sell",open_inventory)
+	add_choice("Continue",finish_node)
+
+func take_item(item: Dictionary, equip_now: bool = true) -> void:
+	if phase!="item_offer" or not item_offers.has(item) or (shop_mode and gold<int(item.price)):
+		return
+	if equip_now:
+		if gear.has(item.slot) and backpack.size()>=BAG_CAPACITY:
+			status.text = "Backpack full — make space first"
+			return
+		if not equip_item(item):
+			return
+	else:
+		if backpack.size()>=BAG_CAPACITY:
+			status.text = "Backpack full"
+			return
+		backpack.append(item)
+	if shop_mode:
+		gold -= int(item.price)
+	close_inventory_layer()
+	finish_node()
+
+func equip_item(item: Dictionary) -> bool:
+	if not hero.call("equip_visual",item.slot,item.id,Forge.TIERS[int(item.rarity)]):
+		status.text = "Equipment unavailable"
+		return false
+	var previous: Dictionary = gear.get(item.slot,{})
+	var damage_delta: float = float(item.damage)-float(previous.get("damage",0))
+	var health_delta: float = float(item.health)-float(previous.get("health",0))
+	gear[item.slot] = item
+	power += damage_delta
+	max_hp += health_delta
+	# Equipment swapping must never produce repeatable free healing.
+	hp = minf(hp,max_hp)
+	gear_power += damage_delta
+	gear_hp += health_delta
+	if not previous.is_empty():
+		backpack.append(previous)
+	return true
+
+func finish_node() -> void:
+	if phase in ["map","combat","dead","menu","ability_choice","ultimate_choice","relic_choice"]:
+		return
+	rewards.hide()
+	if room_kind=="elite" or room_kind=="boss":
+		var locked: Array[int] = []
+		for i in [0,3,5]:
+			if not unlocked.has(i):
+				locked.append(i)
+		if not locked.is_empty():
+			phase = "ability_choice"
+			clear_rewards()
+			status.text = "Learn a new ability"
+			for i in locked:
+				add_choice(ABILITY_NAMES[i],learn_ability.bind(i))
+			return
+	after_skill_reward()
+
+func learn_ability(i: int) -> void:
+	if phase!="ability_choice" or unlocked.has(i):
+		return
+	unlocked.append(i)
+	after_skill_reward()
+
+func after_skill_reward() -> void:
+	if not relic_reward_resolved and room_kind in ["elite","boss"]:
+		relic_reward_resolved = true
+		if room_kind=="boss" or randf()<.65:
+			relic_offers = Relics.offers(owned_relics)
+			if not relic_offers.is_empty():
+				show_relic_choices()
+				return
+	if room_kind=="boss" and act==1 and ultimate=="":
+		phase = "ultimate_choice"
+		clear_rewards()
+		status.text = "Choose your ultimate"
+		add_choice("Wrath\n+50% damage / +30% speed for 8s",choose_ultimate.bind("Wrath"))
+		add_choice("Whirlwind\n4 area hits over 3s",choose_ultimate.bind("Whirlwind"))
+		return
+	advance_map()
+
+func choose_ultimate(choice: String) -> void:
+	if phase!="ultimate_choice" or choice not in ["Wrath","Whirlwind"]:
+		return
+	ultimate = choice
+	unlocked.append(4)
+	refresh_ultimate_button()
+	advance_map()
+
+func advance_map() -> void:
+	rewards.hide()
+	if room_kind=="boss":
+		act += 1
+		room.call("load_biome",&"cave" if act%2==1 else &"crypt")
+		dungeon.generate(act,randi())
+	show_map()
+
+func ability_multiplier(i: int) -> float:
+	var weapon: Dictionary = gear.get("weapon",{})
+	var affixes: Dictionary = weapon.get("affixes",{})
+	var key: String = ultimate if i==4 and ultimate!="" else ABILITY_NAMES[i]
+	return 1.0+float(affixes.get(key,0))/100.0
+
+func has_legendary(id: String) -> bool:
+	for item in gear.values():
+		if item.get("legendary","")==id:
+			return true
+	return false
+
+func legendary_description(id: String) -> String:
+	match id:
+		"bloodrage": return "Wrath kills extend duration"
+		"worldbreaker": return "Whirlwind: extra fire damage"
+		"storm": return "Whirlwind interrupts casts"
+		"spellbreaker": return "Interrupt resets Slam"
+		"endless_rage": return "Ultimate resets other skills"
+	return ""
+
+func refresh_ultimate_button() -> void:
+	var label := "Whirlwind" if ultimate=="Whirlwind" else "Wrath"
+	buttons[4].call("configure",label.to_lower(),false,true)
+
+func whirlwind_pulse() -> void:
+	VFX.burst(self,hero.position,Color("#9adfff"),2.4,16)
+	audio.play_sound("cleave")
+	for i in range(foes.size()):
+		if foes[i].hp<=0:
+			continue
+		var amount := power*ability_multiplier(4)
+		if has_legendary("worldbreaker"):
+			amount += power*.35
+		apply_hit(i,amount)
+
+
+func close_inventory_layer() -> void:
+	if is_instance_valid(inventory_layer):
+		inventory_layer.queue_free()
+	inventory_layer = null
+
+func inventory_panel(heading: String) -> VBoxContainer:
+	close_inventory_layer()
+	inventory_layer = CanvasLayer.new()
+	inventory_layer.layer = 18
+	add_child(inventory_layer)
+	var background := ColorRect.new()
+	inventory_layer.add_child(background)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.color = Color("#17151e")
+	background.mouse_filter = Control.MOUSE_FILTER_STOP
+	var margin := MarginContainer.new()
+	background.add_child(margin)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	for edge in ["left","right","top","bottom"]:
+		margin.add_theme_constant_override("margin_"+edge,12)
+	var panel := VBoxContainer.new()
+	panel.theme = fantasy_theme()
+	panel.add_theme_constant_override("separation",8)
+	margin.add_child(panel)
+	var title_label := Label.new()
+	title_label.text = heading
+	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title_label.add_theme_font_size_override("font_size",22)
+	panel.add_child(title_label)
+	return panel
+
+func inventory_button(parent: Container,label: String,callback: Callable) -> Button:
+	var b := Button.new()
+	b.text = label
+	b.custom_minimum_size.y = 44
+	b.pressed.connect(callback)
+	parent.add_child(b)
+	return b
+
+func inventory_label(parent: Container,value: String,color: Color = Color("#f3deb7")) -> Label:
+	var label := Label.new()
+	label.text = value
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_color_override("font_color",color)
+	parent.add_child(label)
+	return label
+
+func item_title(item: Dictionary) -> String:
+	return str(item.get("name","Empty")) + (" · "+str(item.family) if item.has("family") else "")
+
+func item_summary(item: Dictionary) -> String:
+	if item.is_empty():
+		return "No item equipped"
+	var value := "%s\n+%d DMG   +%d HP" % [item_title(item),item.damage,item.health]
+	if item.has("speed"):
+		value += "\nAttack interval %.2fs" % float(item.speed)
+		value += "  |  %.1f weapon DPS" % (float(item.damage)/float(item.speed))
+	for key in item.get("affixes",{}):
+		value += "\n+%d%% %s" % [item.affixes[key],key]
+	if item.has("legendary"):
+		value += "\n"+legendary_description(str(item.legendary))
+	return value
+
+func comparison(parent: Container,item: Dictionary) -> void:
+	var previous: Dictionary = gear.get(item.slot,{})
+	var visual := VisualEquipment.new()
+	parent.add_child(visual)
+	visual.size = Vector2(440,400)
+	var affix_lines: Array = []
+	for key in item.get("affixes",{}):
+		affix_lines.append("+%d%% %s" % [item.affixes[key],key])
+	var info := {"id":item.id,"name":item.name,"type":item.get("family",item.slot),"rarity":Forge.TIERS[int(item.rarity)],"stats":{"Damage":item.damage,"HP":item.health},"affixes":affix_lines,"legendary":legendary_description(str(item.get("legendary","")))}
+	var old: Dictionary = {} if previous.is_empty() else {"name":previous.name,"stats":{"Damage":previous.damage,"HP":previous.health}}
+	visual.configure(info,old)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",10)
+	parent.add_child(row)
+	for entry in [previous,item]:
+		var col := VBoxContainer.new()
+		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.custom_minimum_size.x = 0
+		row.add_child(col)
+		inventory_label(col,"EQUIPPED" if entry==previous else "NEW ITEM")
+		inventory_label(col,item_summary(entry),Color(Loot.COLORS[int(entry.get("rarity",0))]))
+	var damage_delta := int(item.damage)-int(previous.get("damage",0))
+	var health_delta := int(item.health)-int(previous.get("health",0))
+	inventory_label(parent,"Change: %+d DMG   %+d Max HP" % [damage_delta,health_delta])
+	var old_affixes: Dictionary = previous.get("affixes",{})
+	var new_affixes: Dictionary = item.get("affixes",{})
+	var keys: Array = old_affixes.keys()
+	for key in new_affixes:
+		if not keys.has(key):
+			keys.append(key)
+	for key in keys:
+		var difference := int(new_affixes.get(key,0))-int(old_affixes.get(key,0))
+		if difference!=0:
+			inventory_label(parent,"%s: %+d%%" % [key,difference],Color("#6bdc85") if difference>0 else Color("#ff8181"))
+
+func inspect_offer(item: Dictionary) -> void:
+	if phase!="item_offer":
+		return
+	var panel := inventory_panel("COMPARE EQUIPMENT")
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
+	var details := VBoxContainer.new()
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(details)
+	comparison(details,item)
+	inventory_label(details,"Price: %d gold" % int(item.price) if shop_mode else "Choose to equip or keep in your bag")
+	var equip_button := inventory_button(panel,"Buy & equip" if shop_mode else "Equip",take_item.bind(item,true))
+	equip_button.disabled = (shop_mode and gold<int(item.price)) or (gear.has(item.slot) and backpack.size()>=BAG_CAPACITY)
+	var store_button := inventory_button(panel,"Buy & store" if shop_mode else "Keep in backpack",take_item.bind(item,false))
+	store_button.disabled = backpack.size()>=BAG_CAPACITY or (shop_mode and gold<int(item.price))
+	inventory_button(panel,"Back",close_inventory_layer)
+
+func open_inventory() -> void:
+	if phase!="map" and not (phase=="item_offer" and shop_mode):
+		return
+	var panel := inventory_panel("INVENTORY")
+	inventory_label(panel,"Gold %d   |   Backpack %d/%d" % [gold,backpack.size(),BAG_CAPACITY])
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	inventory_label(list,"EQUIPPED")
+	for slot in ["weapon","helmet","shoulders","chest","shield","cape"]:
+		var item: Dictionary = gear.get(slot,{})
+		if item.is_empty():
+			inventory_label(list,slot.capitalize()+": Starting equipment")
+		else:
+			var b := inventory_button(list,slot.capitalize()+": "+item_title(item),inspect_equipped.bind(slot))
+			style_rarity(b,int(item.rarity))
+	inventory_label(list,"RELICS · %d" % owned_relics.size())
+	if owned_relics.is_empty():
+		inventory_label(list,"No relics collected")
+	for id in owned_relics:
+		var relic: Dictionary = Relics.find_relic(id)
+		var description: String = relic.description
+		if id=="phoenix_feather" and phoenix_used:
+			description = "Consumed this run"
+		inventory_label(list,str(relic.name)+"\n"+description,Color(Loot.COLORS[int(relic.rarity)]))
+	inventory_label(list,"BACKPACK")
+	if backpack.is_empty():
+		inventory_label(list,"No spare equipment")
+	for i in range(backpack.size()):
+		var item: Dictionary = backpack[i]
+		var b := inventory_button(list,item_title(item),inspect_backpack.bind(i))
+		style_rarity(b,int(item.rarity))
+	inventory_button(panel,"Close",close_inventory_layer)
+
+func inspect_equipped(slot: String) -> void:
+	var panel := inventory_panel("EQUIPPED")
+	var item: Dictionary = gear.get(slot,{})
+	inventory_label(panel,item_summary(item),Color(Loot.COLORS[int(item.get("rarity",0))]))
+	inventory_button(panel,"Back",open_inventory)
+
+func inspect_backpack(index: int) -> void:
+	if index<0 or index>=backpack.size():
+		return
+	var item: Dictionary = backpack[index]
+	var panel := inventory_panel("COMPARE EQUIPMENT")
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
+	var details := VBoxContainer.new()
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(details)
+	comparison(details,item)
+	inventory_button(panel,"Equip",equip_from_bag.bind(index))
+	if phase=="item_offer" and shop_mode:
+		inventory_button(panel,"Sell for %d gold" % resale_price(item),sell_from_bag.bind(index))
+	inventory_button(panel,"Discard",confirm_discard.bind(index))
+	inventory_button(panel,"Back",open_inventory)
+
+func equip_from_bag(index: int) -> void:
+	if phase!="map" and not (phase=="item_offer" and shop_mode):
+		return
+	if index<0 or index>=backpack.size():
+		return
+	var item: Dictionary = backpack[index]
+	backpack.remove_at(index)
+	if not equip_item(item):
+		backpack.insert(index,item)
+	open_inventory()
+
+func resale_price(item: Dictionary) -> int:
+	return maxi(5, floori(float(item.get("price",20))/2.0))
+
+func sell_from_bag(index: int) -> void:
+	if phase!="item_offer" or not shop_mode or index<0 or index>=backpack.size():
+		return
+	gold += resale_price(backpack[index])
+	backpack.remove_at(index)
+	refresh_shop_buttons()
+	open_inventory()
+
+func refresh_shop_buttons() -> void:
+	# Keep the original offers; selling must not reroll the merchant.
+	for i in range(item_offers.size()):
+		var b = rewards.get_child(i)
+		if b is Button:
+			b.disabled = gold<int(item_offers[i].price)
+
+func confirm_discard(index: int) -> void:
+	if index<0 or index>=backpack.size():
+		return
+	var panel := inventory_panel("DISCARD ITEM?")
+	inventory_label(panel,item_title(backpack[index]))
+	inventory_button(panel,"Discard permanently",discard_from_bag.bind(index))
+	inventory_button(panel,"Cancel",inspect_backpack.bind(index))
+
+func discard_from_bag(index: int) -> void:
+	if index>=0 and index<backpack.size():
+		backpack.remove_at(index)
+	open_inventory()
+
+func owns_relic(id: String) -> bool:
+	return owned_relics.has(id)
+
+func show_relic_choices() -> void:
+	phase = "relic_choice"
+	clear_rewards()
+	status.text = "Choose a relic"
+	for relic in relic_offers:
+		var b := Button.new()
+		b.text = "%s\n%s" % [relic.name,relic.description]
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.custom_minimum_size = Vector2(310,88)
+		b.add_theme_font_size_override("font_size",15)
+		style_rarity(b,int(relic.rarity))
+		b.pressed.connect(take_relic.bind(str(relic.id)))
+		rewards.add_child(b)
+
+func take_relic(id: String) -> void:
+	if phase!="relic_choice" or owns_relic(id):
+		return
+	var valid := false
+	for relic in relic_offers:
+		if relic.id==id:
+			valid = true
+			break
+	if not valid:
+		return
+	owned_relics.append(id)
+	if id=="dragon_eye":
+		loot.rarity_bonus = .15
+	relic_offers.clear()
+	phase = "resolved"
+	after_skill_reward()
+
+func warning_window(f: Dictionary) -> float:
+	return float(f.get("windup",1.8))
+
+func configure_boss_attack(f: Dictionary, first: bool) -> void:
+	# Alternation keeps both starting counters viable without requiring new skills.
+	var magic: bool = int(f.attack_index)%2==1
+	f.magic = magic
+	var spider: bool = f.name=="Broodmother"
+	f.attack_name = ("Venom Eruption" if spider else "Soul Drain") if magic else ("Crushing Mandibles" if spider else "King's Judgment")
+	f.damage_fraction = .44 if magic else .52
+	f.windup = BOSS_FINAL_WINDUP if f.enraged else BOSS_WINDUP
+	# Each attack family repeats no sooner than 9 seconds, even in enrage.
+	f.period = 4.8 if f.enraged else 6.0
+	f.timer = 4.5 if first else f.period
+	f.warned = false
+
+func cancel_enemy_cast(f: Dictionary) -> void:
+	if f.get("boss",false):
+		var remaining: float = maxf(0,float(f.timer))
+		f.attack_index += 1
+		configure_boss_attack(f,false)
+		f.timer += remaining
+	else:
+		f.timer = f.period+.8
+		f.warned = false
+
+func on_visual_boon_selected(id: String) -> void:
+	for offer in boon_offers:
+		if offer.id==id:
+			take_boon.call_deferred(offer)
+			return
