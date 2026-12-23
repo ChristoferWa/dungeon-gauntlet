@@ -36,7 +36,14 @@ var whirlwind_timer := 0.0
 var wrath_extension := 0.0
 const Actor = preload("res://character_actor.gd")
 const VFX = preload("res://ui/combat_vfx.gd")
-const WeaponTrail = preload("res://ui/weapon_trail.gd")
+const WeaponTrail = preload("res://equipment/trail.gd")
+const VisualAbility = preload("res://ui/visuals/ability_button.gd")
+const VisualMap = preload("res://ui/visuals/dungeon_map.gd")
+const VisualReward = preload("res://ui/visuals/reward_card.gd")
+const VisualEquipment = preload("res://ui/visuals/equipment_card.gd")
+const Forge = preload("res://equipment/forge.gd")
+const UltimateEffects = preload("res://characters/ultimates.gd")
+var ultimate_fx: Node3D
 var current_trail: MeshInstance3D
 const SpellOrb = preload("res://ui/spell_orb.gd")
 const ABILITY_NAMES = ["Cleave","Block","Pummel","Execute","Wrath","Slam"]
@@ -86,7 +93,7 @@ var camera: Camera3D
 var hud: Label
 var status: Label
 var health: ProgressBar
-var buttons: Array[Button] = []
+var buttons: Array[BaseButton] = []
 var targets: HBoxContainer
 var rewards: VBoxContainer
 var target_buttons: Array[Button] = []
@@ -148,6 +155,8 @@ func build_room() -> void:
 	camera = room.get("camera")
 	home = room.call("hero_spawn")
 	hero = character(false,false)
+	ultimate_fx = UltimateEffects.new()
+	hero.add_child(ultimate_fx)
 	hero.position = home
 	room.call("add_shadow",hero)
 	room.connect("path_selected",on_path_selected)
@@ -230,17 +239,18 @@ func build_ui() -> void:
 	row.add_theme_constant_override("separation",4)
 	bottom.add_child(row)
 	for i in range(6):
-		var b = SpellOrb.new()
+		var b = VisualAbility.new()
+		b.custom_minimum_size = Vector2(68,68)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.configure(ABILITY_NAMES[i],ability_colors[i],preload("res://ui/ability_icons.gd").make_icon(i),i==4)
+		b.configure(ABILITY_NAMES[i].to_lower(),false,i==4)
 		b.pressed.connect(use_ability.bind(i))
 		row.add_child(b)
 		buttons.append(b)
 	rewards = VBoxContainer.new()
 	root.add_child(rewards)
 	rewards.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	rewards.offset_left = -155
-	rewards.offset_right = 155
+	rewards.offset_left = -220
+	rewards.offset_right = 220
 	rewards.offset_top = -110
 	rewards.hide()
 
@@ -264,6 +274,8 @@ func start_run() -> void:
 	if is_instance_valid(hero):
 		hero.free()
 	hero = character(false,false)
+	ultimate_fx = UltimateEffects.new()
+	hero.add_child(ultimate_fx)
 	hero.position = home
 	room.call("add_shadow",hero)
 	room.call("load_biome",&"cave")
@@ -420,9 +432,13 @@ func use_ability(i: int) -> void:
 			cooldowns = [0.0,0.0,0.0,0.0,0.0]
 		if ultimate=="Wrath":
 			wrath_left = 8.0
+			ultimate_fx.call("start_wrath")
 			wrath_extension = 0.0
 			VFX.burst(self,hero.position,Color("#ffb338"),2.8,18)
 		else:
+			reset_attack()
+			hero.call("idle")
+			ultimate_fx.call("start_whirlwind")
 			whirlwind_hits = 4
 			whirlwind_timer = 0.0
 			if has_legendary("storm"):
@@ -463,6 +479,8 @@ func _process(delta: float) -> void:
 		wrath_cooldown = maxf(0,wrath_cooldown-delta)
 	if active:
 		wrath_left = maxf(0,wrath_left-delta)
+		if wrath_left<=0 and whirlwind_hits==0 and ultimate_fx.get("active")!="":
+			ultimate_fx.call("stop")
 		if whirlwind_hits>0:
 			whirlwind_timer -= delta
 			if whirlwind_timer<=0:
@@ -510,6 +528,7 @@ func clear_rewards() -> void:
 	rewards.show()
 
 func finish_wave() -> void:
+	ultimate_fx.call("stop")
 	active = false
 	phase = "reward"
 	var earned_gold: int = 35 if room_kind=="elite" else (60 if room_kind=="boss" else 15)
@@ -524,14 +543,17 @@ func finish_wave() -> void:
 	status.text = "VICTORY — Choose a blessing"
 	clear_rewards()
 	boon_offers = loot.boons(room_kind)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",4)
+	rewards.add_child(row)
+	row.position.x = -65
 	for offer in boon_offers:
-		var b = Button.new()
+		var card := VisualReward.new()
+		row.add_child(card)
+		card.size = Vector2(144,304)
 		var unit := "%" if offer.id in ["armor","cooldown"] else ""
-		b.text = "%s · %s\n+%d%s" % [Loot.NAMES[offer.rarity],offer.name,offer.value,unit]
-		style_rarity(b,offer.rarity)
-		b.custom_minimum_size.y = 65
-		b.pressed.connect(take_boon.bind(offer))
-		rewards.add_child(b)
+		card.configure({"id":offer.id,"name":offer.name,"rarity":Forge.TIERS[offer.rarity],"stat":"+%d%s" % [offer.value,unit],"effect":str(offer.id).capitalize(),"art":offer.id})
+		card.selected.connect(func(_id: String): take_boon.call_deferred(offer))
 
 func take_boon(offer: Dictionary) -> void:
 	if phase != "reward":
@@ -566,6 +588,7 @@ func style_rarity(b: Button,tier: int) -> void:
 
 
 func game_over() -> void:
+	ultimate_fx.call("stop")
 	active = false
 	phase = "dead"
 	reset_attack()
@@ -626,6 +649,9 @@ func reset_attack() -> void:
 
 func queue_attack(i: int, damage: float, effect: int = -1) -> void:
 	if not active or i >= foes.size() or foes[i].hp <= 0:
+		return
+	if whirlwind_hits>0:
+		apply_hit(i,damage)
 		return
 	if wrath_left>0:
 		damage *= 1.0+.5*ability_multiplier(4)
@@ -873,6 +899,8 @@ func update_camera_impact(delta: float) -> void:
 
 func start_weapon_trail(effect: int) -> void:
 	stop_weapon_trail()
+	if wrath_left>0 or whirlwind_hits>0:
+		return
 	# The current character adapter exposes the animated weapon pivot.
 	var anchor = hero.get("weapon")
 	if not is_instance_valid(anchor) or not anchor is Node3D:
@@ -908,33 +936,26 @@ func show_map() -> void:
 	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title_label.text = "ACT %d — %s\nHP %d/%d   •   Gold %d" % [act,"Hollow Caverns" if act%2==1 else "Forgotten Crypt",int(hp),int(max_hp),gold]
 	title_label.add_theme_font_size_override("font_size",19)
-	var graph := Control.new()
+	var graph := VisualMap.new()
 	background.add_child(graph)
 	graph.position = Vector2(0,85)
 	graph.size = Vector2(480,650)
 	var choices: Array = dungeon.available()
+	var entries: Array = []
+	var connections: Array = []
 	for node in dungeon.nodes:
-		for next_id in node.next:
-			var line := Line2D.new()
-			line.width = 2.0
-			line.default_color = Color("#7d694d") if dungeon.visited.has(node.id) and choices.has(next_id) else Color("#4b4650")
-			line.add_point(map_position(node))
-			line.add_point(map_position(dungeon.nodes[next_id]))
-			graph.add_child(line)
-	for node in dungeon.nodes:
-		var b := Button.new()
-		graph.add_child(b)
-		b.position = map_position(node)-Vector2(62,23)
-		b.size = Vector2(124,46)
-		b.text = str(node.type).capitalize()
-		b.disabled = not choices.has(node.id)
-		b.add_theme_font_size_override("font_size",15)
-		if dungeon.visited.has(node.id):
-			b.text += " ✓"
-			b.modulate = Color("#bca67a")
+		var state := "unavailable"
+		if node.id==dungeon.current_id:
+			state = "current"
+		elif dungeon.visited.has(node.id):
+			state = "visited"
 		elif choices.has(node.id):
-			style_rarity(b,2 if node.type=="elite" else 1)
-		b.pressed.connect(choose_node.bind(int(node.id)))
+			state = "available"
+		entries.append({"id":str(node.id),"kind":"mystery" if node.type=="event" else node.type,"at":map_position(node),"state":state})
+		for next_id in node.next:
+			connections.append([str(node.id),str(next_id)])
+	graph.set_graph(entries,connections,0)
+	graph.destination_requested.connect(func(id: String): choose_node(int(id)))
 	var hint := Label.new()
 	background.add_child(hint)
 	hint.position = Vector2(10,745)
@@ -1049,7 +1070,7 @@ func take_item(item: Dictionary, equip_now: bool = true) -> void:
 	finish_node()
 
 func equip_item(item: Dictionary) -> bool:
-	if not hero.call("equip",item.slot,item.id):
+	if not hero.call("equip_visual",item.slot,item.id,Forge.TIERS[int(item.rarity)]):
 		status.text = "Equipment unavailable"
 		return false
 	var previous: Dictionary = gear.get(item.slot,{})
@@ -1146,7 +1167,7 @@ func legendary_description(id: String) -> String:
 
 func refresh_ultimate_button() -> void:
 	var label := "Whirlwind" if ultimate=="Whirlwind" else "Wrath"
-	buttons[4].call("configure",label,ability_colors[4],preload("res://ui/ability_icons.gd").make_icon(4),true)
+	buttons[4].call("configure",label.to_lower(),false,true)
 
 func whirlwind_pulse() -> void:
 	VFX.burst(self,hero.position,Color("#9adfff"),2.4,16)
@@ -1225,6 +1246,15 @@ func item_summary(item: Dictionary) -> String:
 
 func comparison(parent: Container,item: Dictionary) -> void:
 	var previous: Dictionary = gear.get(item.slot,{})
+	var visual := VisualEquipment.new()
+	parent.add_child(visual)
+	visual.size = Vector2(440,400)
+	var affix_lines: Array = []
+	for key in item.get("affixes",{}):
+		affix_lines.append("+%d%% %s" % [item.affixes[key],key])
+	var info := {"id":item.id,"name":item.name,"type":item.get("family",item.slot),"rarity":Forge.TIERS[int(item.rarity)],"stats":{"Damage":item.damage,"HP":item.health},"affixes":affix_lines,"legendary":legendary_description(str(item.get("legendary","")))}
+	var old := {} if previous.is_empty() else {"name":previous.name,"stats":{"Damage":previous.damage,"HP":previous.health}}
+	visual.configure(info,old)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation",10)
 	parent.add_child(row)
