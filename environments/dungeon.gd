@@ -8,6 +8,10 @@ signal chest_opening
 signal chest_opened
 
 const ART := {&"cave": preload("cave.png"), &"crypt": preload("crypt.png")}
+const SINGLE := {&"cave":"res://environments/passage.png", &"crypt":"res://environments/sanctum.png"}
+var banks := preload("depth.gd").new()
+var previous := Sprite3D.new()
+var dissolve: Tween
 const Arrow = preload("arrow.gd")
 const HOME := Vector3(0,0,2)
 const VIEW := Vector3(0,9,10)
@@ -39,6 +43,11 @@ func _ready() -> void:
 	backdrop.pixel_size = HEIGHT / 1536
 	backdrop.transparent = false
 	backdrop.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	add_child(previous)
+	previous.transform = backdrop.transform.translated_local(Vector3(0,0,.05))
+	previous.pixel_size = backdrop.pixel_size
+	previous.hide()
+	add_child(banks)
 	add_child(key)
 	key.rotation_degrees = Vector3(-48,-35,0)
 	add_child(rim)
@@ -103,7 +112,13 @@ func _set_room(id: StringName) -> void:
 	chest.hide()
 	chest.reset()
 	biome = id
+	if dissolve:
+		dissolve.kill()
+	previous.hide()
+	previous.texture = null
+	backdrop.flip_h = false
 	backdrop.texture = ART[id]
+	banks.dress(id==&"crypt")
 	key.light_color = Color("ffdeb8") if id == &"cave" else Color("dbc1ff")
 	rim.light_color = Color("54dcff") if id == &"cave" else Color("52ffab")
 	dust.color = Color("ffcb73") if id == &"cave" else Color("92ffce")
@@ -111,6 +126,7 @@ func _set_room(id: StringName) -> void:
 
 func show_paths(single_side: int = 0) -> void:
 	if not busy and not tap.visible:
+		_layout(single_side)
 		for button in paths.get_children():
 			button.visible = single_side == 0 or button.side == single_side
 		paths.show()
@@ -167,9 +183,9 @@ func transition_to(hero: Node3D, side: int, destination: StringName = &"") -> bo
 func _stride(t: float, hero: Node3D, start: Vector3, end: Vector3) -> void:
 	var p := start.lerp(end,t)
 	p.x = lerpf(start.x,end.x,smoothstep(.15,.83,t))
-	p.y += absf(sin(t*PI*12))*.11
+	p.y += absf(sin(t*PI*12))*.018
 	hero.position = p
-	hero.rotation.z = sin(t*PI*12)*.055
+	hero.rotation.z = sin(t*PI*12)*.021
 
 func _arrive(hero: Node3D, turn: Vector3, destination: StringName) -> void:
 	camera.position = VIEW
@@ -185,3 +201,23 @@ func _finish() -> void:
 func add_shadow(actor: Node3D, width := 2.45) -> void:
 	var shadow := preload("radial.gd").new(Color("180d21de"), width)
 	actor.add_child(shadow)
+
+func _layout(side: int) -> void:
+	var art: Texture2D = ART[biome] if side==0 else load(SINGLE[biome])
+	if backdrop.texture==art and backdrop.flip_h==(side<0):
+		return
+	if dissolve:
+		dissolve.kill()
+	previous.texture = backdrop.texture
+	previous.flip_h = backdrop.flip_h
+	previous.modulate.a = 1.0
+	previous.show()
+	backdrop.texture = art
+	backdrop.flip_h = side<0
+	dissolve = create_tween()
+	dissolve.tween_property(previous,"modulate:a",0.0,.38).set_trans(Tween.TRANS_SINE)
+	dissolve.tween_callback(previous.hide)
+	dissolve.tween_callback(previous.set_texture.bind(null))
+
+func _process(_delta: float) -> void:
+	banks.animate(camera.position-VIEW)

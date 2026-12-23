@@ -21,6 +21,11 @@ func _contact(actor) -> void:
 		_check(absf(base.y-1.25)<.16,"hilt alignment")
 		for distance in [1.1,1.6]:
 			_check(absf(base.x+axis.x*(distance-base.z)/axis.z)<.25,"blade lateral reach")
+			var scaled: float = distance/actor.scale.z
+			var x: float = (base.x+axis.x*(scaled-base.z)/axis.z)*actor.scale.x
+			_check(absf(x)<.245,"scaled blade alignment")
+		var length := 1.26 if actor.grip=="cleaver" else 1.46
+		_check((base.z+axis.z*length)*actor.scale.z>1.55,"boss surface reach")
 		_check(axis.z>.90 and base.z<1.1 and base.z+axis.z*(1.26 if actor.grip=="cleaver" else 1.46)>1.6,"contact range")
 
 func _run() -> void:
@@ -39,6 +44,9 @@ func _run() -> void:
 	for actor in actors:
 		actor.run()
 	await create_timer(.14).timeout
+	_check(actors[0].pace>.65 and actors[0].cloth.lift>.12,"locomotion and cape follow")
+	_check(actors[0].gear.cape[0].skin.get_bind_count()==4,"cape weights")
+	_check(actors[0].sleeves[0].get_bone_count()==2,"elbow rig")
 	for actor in actors:
 		actor.idle()
 		actor.attack()
@@ -48,6 +56,7 @@ func _run() -> void:
 	_check(contacts==6,"melee contacts")
 	await create_timer(.55).timeout
 	var knight = actors[0]
+	knight.scale = Vector3(.84,1.14,.87)
 	for slot in Actor.Gear.ITEMS:
 		for id in Actor.Gear.ITEMS[slot]:
 			_check(knight.equip(slot,id) and knight.gear[slot][0].mesh.get_surface_count()==1,"equip "+id)
