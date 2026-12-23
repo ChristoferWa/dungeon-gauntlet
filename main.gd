@@ -2,6 +2,11 @@ extends Node3D
 
 const DungeonMap = preload("res://progression/dungeon_map.gd")
 const Loot = preload("res://progression/loot.gd")
+const Relics = preload("res://progression/relics.gd")
+var owned_relics: Array[String] = []
+var relic_offers: Array[Dictionary] = []
+var phoenix_used := false
+var relic_reward_resolved := false
 var dungeon = DungeonMap.new()
 var loot = Loot.new()
 var act := 1
@@ -244,6 +249,11 @@ func start_run() -> void:
 	phase = "combat"
 	gear.clear()
 	backpack.clear()
+	owned_relics.clear()
+	relic_offers.clear()
+	phoenix_used = false
+	relic_reward_resolved = false
+	loot.rarity_bonus = 0.0
 	if is_instance_valid(inventory_layer):
 		inventory_layer.queue_free()
 		inventory_layer = null
@@ -276,6 +286,9 @@ func start_run() -> void:
 	show_map()
 
 func next_wave() -> void:
+	relic_reward_resolved = false
+	if owns_relic("hourglass"):
+		rage = maxf(rage,25.0)
 	wrath_left = 0.0
 	whirlwind_hits = 0
 	phase = "combat"
@@ -348,7 +361,14 @@ func apply_hit(i: int, amount: float) -> void:
 	if i >= foes.size() or foes[i].hp <= 0:
 		return
 	var f = foes[i]
+	if owns_relic("execution_seal") and f.hp/f.max<.30:
+		amount *= 1.2
+	if owns_relic("war_banner") and room_kind in ["elite","boss"]:
+		amount *= 1.1
+	var actual_damage := minf(float(f.hp),amount)
 	f.hp = maxf(0,f.hp-amount)
+	if owns_relic("ancient_fang"):
+		hp = minf(max_hp,hp+actual_damage*.03)
 	var n = f.node
 	n.hit()
 	var flash = ball(self,n.position+Vector3(0,1.2,0),Vector3(0.8,0.8,0.8),Color("#ff9b43"),true)
@@ -367,6 +387,8 @@ func apply_hit(i: int, amount: float) -> void:
 	lt.tween_property(label,"position:y",label.position.y+0.8,0.65)
 	lt.tween_callback(label.queue_free)
 	if f.hp <= 0:
+		if owns_relic("bloodstone"):
+			hp = minf(max_hp,hp+5.0)
 		if wrath_left>0 and has_legendary("bloodrage") and wrath_extension<6.0:
 			wrath_left += 2.0
 			wrath_extension += 2.0
@@ -448,7 +470,7 @@ func _process(delta: float) -> void:
 		if auto_timer<=0 and not attack_busy and attack_queue.is_empty() and whirlwind_hits==0:
 			auto_timer = float(gear.get("weapon",{}).get("speed",0.9))/(1.3 if wrath_left>0 else 1.0)
 			queue_attack(selected,power)
-			rage = minf(100,rage+8+rage_bonus)
+			rage = minf(100,rage+8+rage_bonus+(2.0 if owns_relic("ember_core") else 0.0))
 		var alive = 0
 		for f in foes:
 			if f.hp>0:
@@ -484,7 +506,10 @@ func clear_rewards() -> void:
 func finish_wave() -> void:
 	active = false
 	phase = "reward"
-	gold += 35 if room_kind=="elite" else (60 if room_kind=="boss" else 15)
+	var earned_gold: int = 35 if room_kind=="elite" else (60 if room_kind=="boss" else 15)
+	gold += roundi(earned_gold*(1.25 if owns_relic("fortune") else 1.0))
+	if room_kind=="boss" and owns_relic("broken_crown"):
+		hp = minf(max_hp,hp+max_hp*.15)
 	if wave>best:
 		best = wave
 		var file = FileAccess.open(save_path,FileAccess.WRITE)
@@ -675,12 +700,22 @@ func update_enemy_attacks(delta: float) -> void:
 		var damage: float = (5.0+wave*1.3)*(1.55 if f.magic else 1.0)
 		if blocked:
 			damage *= .2
+			if owns_relic("warding_rune"):
+				rage = minf(100,rage+5.0)
+		if owns_relic("iron_heart"):
+			damage *= .9
 		hp = maxf(0,hp-damage*(1.0-armor_bonus/100.0))
 		hero.call("hit")
 		impact_sparks(hero.position+Vector3.UP,Color("#8fdfff") if blocked else Color("#bd83ff") if f.magic else Color("#ff6262"),8)
 		audio.play_sound("block" if blocked else "magic" if f.magic else "hit")
 		status.text = "Blocked!" if blocked else f.name + " hit you"
 		if hp <= 0:
+			if owns_relic("phoenix_feather") and not phoenix_used:
+				phoenix_used = true
+				hp = max_hp*.25
+				status.text = "Phoenix Feather — revived!"
+				VFX.burst(self,hero.position,Color("#ffbc57"),1.8,20)
+				continue
 			game_over()
 			return
 
@@ -1007,7 +1042,7 @@ func equip_item(item: Dictionary) -> bool:
 	return true
 
 func finish_node() -> void:
-	if phase in ["map","combat","dead","menu","ability_choice","ultimate_choice"]:
+	if phase in ["map","combat","dead","menu","ability_choice","ultimate_choice","relic_choice"]:
 		return
 	rewards.hide()
 	if room_kind=="elite" or room_kind=="boss":
@@ -1031,6 +1066,13 @@ func learn_ability(i: int) -> void:
 	after_skill_reward()
 
 func after_skill_reward() -> void:
+	if not relic_reward_resolved and room_kind in ["elite","boss"]:
+		relic_reward_resolved = true
+		if room_kind=="boss" or randf()<.65:
+			relic_offers = Relics.offers(owned_relics)
+			if not relic_offers.is_empty():
+				show_relic_choices()
+				return
 	if room_kind=="boss" and act==1 and ultimate=="":
 		phase = "ultimate_choice"
 		clear_rewards()
@@ -1221,6 +1263,15 @@ func open_inventory() -> void:
 		else:
 			var b := inventory_button(list,slot.capitalize()+": "+item_title(item),inspect_equipped.bind(slot))
 			style_rarity(b,int(item.rarity))
+	inventory_label(list,"RELICS · %d" % owned_relics.size())
+	if owned_relics.is_empty():
+		inventory_label(list,"No relics collected")
+	for id in owned_relics:
+		var relic: Dictionary = Relics.find_relic(id)
+		var description: String = relic.description
+		if id=="phoenix_feather" and phoenix_used:
+			description = "Consumed this run"
+		inventory_label(list,str(relic.name)+"\n"+description,Color(Loot.COLORS[int(relic.rarity)]))
 	inventory_label(list,"BACKPACK")
 	if backpack.is_empty():
 		inventory_label(list,"No spare equipment")
@@ -1296,3 +1347,37 @@ func discard_from_bag(index: int) -> void:
 	if index>=0 and index<backpack.size():
 		backpack.remove_at(index)
 	open_inventory()
+
+func owns_relic(id: String) -> bool:
+	return owned_relics.has(id)
+
+func show_relic_choices() -> void:
+	phase = "relic_choice"
+	clear_rewards()
+	status.text = "Choose a relic"
+	for relic in relic_offers:
+		var b := Button.new()
+		b.text = "%s\n%s" % [relic.name,relic.description]
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.custom_minimum_size = Vector2(310,88)
+		b.add_theme_font_size_override("font_size",15)
+		style_rarity(b,int(relic.rarity))
+		b.pressed.connect(take_relic.bind(str(relic.id)))
+		rewards.add_child(b)
+
+func take_relic(id: String) -> void:
+	if phase!="relic_choice" or owns_relic(id):
+		return
+	var valid := false
+	for relic in relic_offers:
+		if relic.id==id:
+			valid = true
+			break
+	if not valid:
+		return
+	owned_relics.append(id)
+	if id=="dragon_eye":
+		loot.rarity_bonus = .15
+	relic_offers.clear()
+	phase = "resolved"
+	after_skill_reward()
