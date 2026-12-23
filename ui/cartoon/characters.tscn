@@ -1,0 +1,9 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource path="res://ui/cartoon/showcase.gd" type="Script" id="1"]
+
+[node name="CharacterStudy" type="Control"]
+offset_right = 480.0
+offset_bottom = 800.0
+script = ExtResource("1")
+initial = "characters"
