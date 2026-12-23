@@ -1,5 +1,20 @@
 extends Node3D
 
+const DungeonMap = preload("res://progression/dungeon_map.gd")
+const Loot = preload("res://progression/loot.gd")
+var dungeon = DungeonMap.new()
+var loot = Loot.new()
+var act := 1
+var gold := 0
+var room_kind := "combat"
+var boon_offers: Array[Dictionary] = []
+var item_offers: Array[Dictionary] = []
+var unlocked: Array[int] = [1,2]
+var rage_bonus := 0.0
+var cooldown_bonus := 0.0
+var armor_bonus := 0.0
+var map_layer: CanvasLayer
+var shop_mode := false
 const Actor = preload("res://character_actor.gd")
 const VFX = preload("res://ui/combat_vfx.gd")
 const WeaponTrail = preload("res://ui/weapon_trail.gd")
@@ -230,7 +245,14 @@ func start_run() -> void:
 	rage = 0
 	wrath_cooldown = 0
 	wave = 0
-	next_wave()
+	act = 1
+	gold = 0
+	unlocked = [1,2]
+	rage_bonus = 0.0
+	cooldown_bonus = 0.0
+	armor_bonus = 0.0
+	dungeon.generate(act,randi())
+	show_map()
 
 func next_wave() -> void:
 	phase = "combat"
@@ -247,8 +269,8 @@ func next_wave() -> void:
 	target_buttons.clear()
 	target_progress.clear()
 	wave += 1
-	var boss = wave % 10 == 0
-	var count = 1 if boss else mini(3,1+wave%3)
+	var boss = room_kind == "boss"
+	var count = 1 if boss else (3 if room_kind=="elite" else mini(3,1+wave%3))
 	for i in range(count):
 		var kinds = ["Bonecrawler","Flesh Hound","Grave Hexer"] if room.get("biome")==&"cave" else ["Crypt Guard","Grave Hexer","Bonecrawler"]
 		var kind: String = ("Broodmother" if room.get("biome")==&"cave" else "Bone King") if boss else kinds[(i+wave-1)%3]
@@ -264,7 +286,7 @@ func next_wave() -> void:
 		marker.modulate = Color("#ff925c")
 		marker.hide()
 		cast_bars.append(marker)
-		var life = (65.0+wave*11.0)*(3.0 if boss else 1.0)
+		var life = (65.0+wave*11.0)*(3.0 if boss else (1.35 if room_kind=="elite" else 1.0))
 		var magic: bool = kind in ["Grave Hexer","Bone King"]
 		var period: float = 4.8 if magic else (2.9 if kind=="Flesh Hound" else 3.8)
 		foes.append({"node":n,"hp":life,"max":life,"name":kind,"magic":magic,"period":period,"timer":randf_range(1.9,3.8)+i*.45,"warned":false})
@@ -332,7 +354,7 @@ func apply_hit(i: int, amount: float) -> void:
 				break
 
 func use_ability(i: int) -> void:
-	if not active:
+	if not active or not unlocked.has(i) or selected >= foes.size() or foes[selected].hp<=0:
 		return
 	if i == 4:
 		if rage < 100 or wrath_cooldown > 0:
@@ -346,29 +368,29 @@ func use_ability(i: int) -> void:
 	var cd_index: int = 4 if i==5 else i
 	if cooldowns[cd_index]>0:
 		return
-	cooldowns[cd_index] = [9.0,9.0,7.0,7.0,12.0][cd_index]
+	cooldowns[cd_index] = [9.0,9.0,7.0,7.0,12.0][cd_index]*(1.0-cooldown_bonus/100.0)
 	match i:
 		0:
 			VFX.burst(self,hero.position,Color("#ffc36b"),1.9,10)
 			for j in range(foes.size()):
-				queue_attack(j,power*2,0)
+				queue_attack(j,power*2*ability_multiplier(0),0)
 		1:
-			shield = 4
+			shield = 4*ability_multiplier(1)
 			VFX.guard(self,hero)
 			status.text = "Shield Block!"
 			audio.play_sound("block")
 		2:
 			interrupt_target()
 			pulse(foes[selected].node.position,Color("#8ce8ff"),1.3)
-			queue_attack(selected,power,2)
+			queue_attack(selected,power*ability_multiplier(2),2)
 		3:
 			var f = foes[selected]
 			pulse(f.node.position,Color("#ff4359"),1.7)
-			queue_attack(selected,power*(4 if f.hp/f.max<0.35 else 1.5),3)
+			queue_attack(selected,power*(4 if f.hp/f.max<0.35 else 1.5)*ability_multiplier(3),3)
 
 		5:
 			interrupt_target()
-			queue_attack(selected,power*1.5,5)
+			queue_attack(selected,power*1.5*ability_multiplier(5),5)
 
 func _process(delta: float) -> void:
 	elapsed += delta
@@ -380,9 +402,9 @@ func _process(delta: float) -> void:
 			cooldowns[i] = maxf(0,cooldowns[i]-delta)
 		auto_timer -= delta
 		if auto_timer<=0 and not attack_busy and attack_queue.is_empty():
-			auto_timer = 0.9
+			auto_timer = float(gear.get("weapon",{}).get("speed",0.9))
 			queue_attack(selected,power)
-			rage = minf(100,rage+8)
+			rage = minf(100,rage+8+rage_bonus)
 		var alive = 0
 		for f in foes:
 			if f.hp>0:
@@ -394,7 +416,7 @@ func _process(delta: float) -> void:
 
 	hud.text = "DUNGEON GAUNTLET  v%s\n%s  ·  Encounter %d  |  Best %d" % [version,"Hollow Caverns" if room.get("biome")==&"cave" else "Forgotten Crypt",wave,best]
 	update_telegraphs()
-	gear_label.text = "Gear: %d equipped  |  +%d DMG  +%d HP" % [gear.size(),int(gear_power),int(gear_hp)]
+	gear_label.text = "Act %d  |  Gold %d  |  Gear %d  |  DMG %d" % [act,gold,gear.size(),int(power)]
 	health.max_value = max_hp
 	health.value = hp
 	for i in range(target_buttons.size()):
@@ -404,6 +426,7 @@ func _process(delta: float) -> void:
 	for i in range(6):
 		var cd_index: int = 4 if i==5 else i
 		var left: float = wrath_cooldown if i==4 else cooldowns[cd_index]
+		buttons[i].visible = unlocked.has(i)
 		var unavailable: bool = not active or left>0 or (i==4 and rage<100)
 		buttons[i].call("update_state",left,ABILITY_CD[i],rage/100.0,unavailable)
 	update_camera_impact(delta)
@@ -416,54 +439,55 @@ func clear_rewards() -> void:
 func finish_wave() -> void:
 	active = false
 	phase = "reward"
+	gold += 35 if room_kind=="elite" else (60 if room_kind=="boss" else 15)
 	if wave>best:
 		best = wave
 		var file = FileAccess.open(save_path,FileAccess.WRITE)
 		if file:
 			file.store_string(str(best))
-	status.text = "VICTORY — Choose an upgrade"
+	status.text = "VICTORY — Choose a blessing"
 	clear_rewards()
-	var options = ["Sharpen Blade: +5 damage","Iron Heart: +20 max HP","Restoration: heal 35 HP","Blood Pact: +9 damage, lose 8 HP","Fortify: +12 max HP and +2 damage"]
-	var ids = [0,1,2,3,4]
-	ids.shuffle()
-	for i in ids.slice(0,3):
+	boon_offers = loot.boons(room_kind)
+	for offer in boon_offers:
 		var b = Button.new()
-		b.text = options[i]
-		b.custom_minimum_size.y = 55
-		b.pressed.connect(reward.bind(i))
+		var unit := "%" if offer.id in ["armor","cooldown"] else ""
+		b.text = "%s · %s\n+%d%s" % [Loot.NAMES[offer.rarity],offer.name,offer.value,unit]
+		style_rarity(b,offer.rarity)
+		b.custom_minimum_size.y = 65
+		b.pressed.connect(take_boon.bind(offer))
 		rewards.add_child(b)
 
-func reward(i: int) -> void:
+func take_boon(offer: Dictionary) -> void:
 	if phase != "reward":
 		return
-	match i:
-		0: power += 5
-		1:
-			max_hp += 20
-			hp += 20
-		2: hp = minf(max_hp,hp+35)
-		3:
-			power += 9
-			hp = maxf(1,hp-8)
-		4:
-			max_hp += 12
-			hp += 12
-			power += 2
-	rewards.hide()
-	if wave % 10 == 0:
-		pending_side = 1
-		pending_destination = &"crypt" if room.get("biome")==&"cave" else &"cave"
-		phase = "chest"
-		status.text = "Boss treasure — tap the chest"
-		room.call("show_chest")
-	elif randf() < 0.45:
-		phase = "path"
-		status.text = "Choose your path"
-		room.call("show_paths")
+	phase = "resolved"
+	var value: float = offer.value
+	match offer.id:
+		"damage": power += value
+		"health":
+			max_hp += value
+			hp += value
+		"heal": hp = minf(max_hp,hp+value)
+		"rage": rage_bonus += value
+		"cooldown": cooldown_bonus = minf(40,cooldown_bonus+value)
+		"armor": armor_bonus = minf(45,armor_bonus+value)
+	if room_kind=="elite" or room_kind=="boss":
+		show_item_choices(room_kind,false)
+	elif randf()<.25:
+		show_item_choices("combat",false)
 	else:
-		phase = "path"
-		status.text = "One tunnel ahead"
-		room.call("show_paths",1 if randf()<0.5 else -1)
+		finish_node()
+
+func style_rarity(b: Button,tier: int) -> void:
+	var color := Color(Loot.COLORS[tier])
+	b.add_theme_color_override("font_color",color)
+	var panel := StyleBoxFlat.new()
+	panel.bg_color = Color("#181620")
+	panel.border_color = color
+	panel.set_border_width_all(2)
+	panel.set_corner_radius_all(8)
+	b.add_theme_stylebox_override("normal",panel)
+
 
 func game_over() -> void:
 	active = false
@@ -602,7 +626,7 @@ func update_enemy_attacks(delta: float) -> void:
 		var damage: float = (5.0+wave*1.3)*(1.55 if f.magic else 1.0)
 		if blocked:
 			damage *= .2
-		hp = maxf(0,hp-damage)
+		hp = maxf(0,hp-damage*(1.0-armor_bonus/100.0))
 		hero.call("hit")
 		impact_sparks(hero.position+Vector3.UP,Color("#8fdfff") if blocked else Color("#bd83ff") if f.magic else Color("#ff6262"),8)
 		audio.play_sound("block" if blocked else "magic" if f.magic else "hit")
@@ -627,7 +651,7 @@ func update_telegraphs() -> void:
 			marker.scale = Vector3.ONE*(1.0+sin(elapsed*15.0)*0.12)
 			if i == selected:
 				cast_warning.show()
-				cast_warning.text = "PUMMEL / SLAM" if f.magic else "SHIELD BLOCK"
+				cast_warning.text = ("PUMMEL / SLAM" if unlocked.has(5) else "PUMMEL") if f.magic else "SHIELD BLOCK"
 
 func on_path_selected(side: int) -> void:
 	if phase != "path":
@@ -753,3 +777,191 @@ func stop_weapon_trail() -> void:
 	if is_instance_valid(current_trail):
 		current_trail.call("stop_recording")
 	current_trail = null
+
+
+func show_map() -> void:
+	active = false
+	phase = "map"
+	rewards.hide()
+	if is_instance_valid(map_layer):
+		map_layer.queue_free()
+	map_layer = CanvasLayer.new()
+	map_layer.layer = 15
+	add_child(map_layer)
+	var background := ColorRect.new()
+	map_layer.add_child(background)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.color = Color("#17151e")
+	var title_label := Label.new()
+	background.add_child(title_label)
+	title_label.position = Vector2(12,12)
+	title_label.size = Vector2(456,65)
+	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title_label.text = "ACT %d — %s\nHP %d/%d   •   Gold %d" % [act,"Hollow Caverns" if act%2==1 else "Forgotten Crypt",int(hp),int(max_hp),gold]
+	title_label.add_theme_font_size_override("font_size",19)
+	var graph := Control.new()
+	background.add_child(graph)
+	graph.position = Vector2(0,85)
+	graph.size = Vector2(480,650)
+	var choices: Array = dungeon.available()
+	for node in dungeon.nodes:
+		for next_id in node.next:
+			var line := Line2D.new()
+			line.width = 2.0
+			line.default_color = Color("#7d694d") if dungeon.visited.has(node.id) and choices.has(next_id) else Color("#4b4650")
+			line.add_point(map_position(node))
+			line.add_point(map_position(dungeon.nodes[next_id]))
+			graph.add_child(line)
+	for node in dungeon.nodes:
+		var b := Button.new()
+		graph.add_child(b)
+		b.position = map_position(node)-Vector2(62,23)
+		b.size = Vector2(124,46)
+		b.text = str(node.type).capitalize()
+		b.disabled = not choices.has(node.id)
+		b.add_theme_font_size_override("font_size",15)
+		if dungeon.visited.has(node.id):
+			b.text += " ✓"
+			b.modulate = Color("#bca67a")
+		elif choices.has(node.id):
+			style_rarity(b,2 if node.type=="elite" else 1)
+		b.pressed.connect(choose_node.bind(int(node.id)))
+	var hint := Label.new()
+	background.add_child(hint)
+	hint.position = Vector2(10,745)
+	hint.size = Vector2(460,45)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint.text = "Choose a connected room"
+
+func map_position(node: Dictionary) -> Vector2:
+	return Vector2(240 if node.type=="boss" else 83+157*int(node.lane),610-64*int(node.row))
+
+func choose_node(id: int) -> void:
+	if phase!="map" or not dungeon.enter(id):
+		return
+	map_layer.queue_free()
+	map_layer = null
+	room_kind = dungeon.current_type()
+	phase = "room"
+	for f in foes:
+		if is_instance_valid(f.node):
+			f.node.hide()
+	match room_kind:
+		"combat","elite","boss": next_wave()
+		"treasure": show_item_choices("treasure",false)
+		"shop": show_item_choices("shop",true)
+		"campfire":
+			clear_rewards()
+			status.text = "Campfire — Rest or train"
+			add_choice("Rest: heal 30% max HP",campfire_choice.bind(true))
+			add_choice("Train: +3 damage",campfire_choice.bind(false))
+		"event":
+			clear_rewards()
+			status.text = "A mysterious shrine"
+			add_choice("Offer 10 HP for 30 gold",event_choice.bind(true))
+			add_choice("Leave safely",event_choice.bind(false))
+
+func add_choice(label: String,callback: Callable) -> void:
+	var b := Button.new()
+	b.text = label
+	b.custom_minimum_size.y = 55
+	b.pressed.connect(callback)
+	rewards.add_child(b)
+
+func campfire_choice(rest: bool) -> void:
+	if phase!="room" or room_kind!="campfire":
+		return
+	if rest:
+		hp = minf(max_hp,hp+max_hp*.3)
+	else:
+		power += 3
+	finish_node()
+
+func event_choice(accept: bool) -> void:
+	if phase!="room" or room_kind!="event":
+		return
+	if accept:
+		hp = maxf(1,hp-10)
+		gold += 30
+	finish_node()
+
+func show_item_choices(source: String,shop: bool) -> void:
+	phase = "item_offer"
+	shop_mode = shop
+	clear_rewards()
+	status.text = "Merchant — choose one item" if shop else "Choose equipment"
+	item_offers.clear()
+	var bases: Array = GEAR.duplicate()
+	bases.shuffle()
+	for base in bases.slice(0,3):
+		var item: Dictionary = loot.item(base,source,act)
+		item.price = 20+int(item.rarity)*15
+		item_offers.append(item)
+		var b := Button.new()
+		var details := ""
+		for key in item.affixes:
+			details += "\n+%d%% %s" % [item.affixes[key],key]
+		b.text = "%s %s\n+%d DMG / +%d HP%s%s" % [Loot.NAMES[item.rarity],item.get("family",item.name),item.damage,item.health,details,"\n%d gold"%item.price if shop else ""]
+		b.add_theme_font_size_override("font_size",14)
+		b.custom_minimum_size.y = 75
+		style_rarity(b,item.rarity)
+		b.disabled = shop and gold<int(item.price)
+		b.pressed.connect(take_item.bind(item))
+		rewards.add_child(b)
+	add_choice("Continue",finish_node)
+
+func take_item(item: Dictionary) -> void:
+	if phase!="item_offer" or (shop_mode and gold<int(item.price)):
+		return
+	if not hero.call("equip",item.slot,item.id):
+		status.text = "Equipment unavailable"
+		return
+	if shop_mode:
+		gold -= int(item.price)
+	var previous: Dictionary = gear.get(item.slot,{})
+	var damage_delta: float = float(item.damage)-float(previous.get("damage",0))
+	var health_delta: float = float(item.health)-float(previous.get("health",0))
+	gear[item.slot] = item
+	power += damage_delta
+	max_hp += health_delta
+	hp = clampf(hp+maxf(0,health_delta),1,max_hp)
+	gear_power += damage_delta
+	gear_hp += health_delta
+	finish_node()
+
+func finish_node() -> void:
+	if phase in ["map","combat","dead","menu"]:
+		return
+	rewards.hide()
+	if room_kind=="elite" or room_kind=="boss":
+		var locked: Array[int] = []
+		for i in [0,3,5]:
+			if not unlocked.has(i):
+				locked.append(i)
+		if not locked.is_empty():
+			phase = "ability_choice"
+			clear_rewards()
+			status.text = "Learn a new ability"
+			for i in locked:
+				add_choice(ABILITY_NAMES[i],learn_ability.bind(i))
+			return
+	advance_map()
+
+func learn_ability(i: int) -> void:
+	if phase!="ability_choice" or unlocked.has(i):
+		return
+	unlocked.append(i)
+	advance_map()
+
+func advance_map() -> void:
+	rewards.hide()
+	if room_kind=="boss":
+		act += 1
+		room.call("load_biome",&"cave" if act%2==1 else &"crypt")
+		dungeon.generate(act,randi())
+	show_map()
+
+func ability_multiplier(i: int) -> float:
+	var weapon: Dictionary = gear.get("weapon",{})
+	var affixes: Dictionary = weapon.get("affixes",{})
+	return 1.0+float(affixes.get(ABILITY_NAMES[i],0))/100.0
