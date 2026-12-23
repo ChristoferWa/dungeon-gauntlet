@@ -2,6 +2,8 @@ extends Node3D
 
 const Actor = preload("res://character_actor.gd")
 const VFX = preload("res://ui/combat_vfx.gd")
+const WeaponTrail = preload("res://ui/weapon_trail.gd")
+var current_trail: MeshInstance3D
 const SpellOrb = preload("res://ui/spell_orb.gd")
 const ABILITY_NAMES = ["Cleave","Block","Pummel","Execute","Wrath","Slam"]
 const ABILITY_CD = [9.0,9.0,7.0,7.0,25.0,12.0]
@@ -514,6 +516,7 @@ func pulse(pos: Vector3, color: Color, radius: float) -> void:
 	tween.tween_callback(ring.queue_free)
 
 func reset_attack() -> void:
+	stop_weapon_trail()
 	if attack_tween and attack_tween.is_running():
 		attack_tween.kill()
 	attack_queue.clear()
@@ -545,10 +548,12 @@ func play_next_attack() -> void:
 		attack_tween.tween_property(hero,"position",contact,0.19).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		attack_tween.tween_callback(func():
 			hero.call("idle")
-			hero.call("attack"))
+			hero.call("attack")
+			start_weapon_trail(int(request.effect)))
 		attack_tween.tween_interval(0.20)
 		attack_tween.tween_callback(resolve_contact.bind(i,float(request.damage),int(request.effect)))
 		attack_tween.tween_interval(0.06)
+		attack_tween.tween_callback(stop_weapon_trail)
 		attack_tween.tween_callback(func(): hero.call("run"))
 		attack_tween.tween_property(hero,"position",home,0.20).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		attack_tween.tween_callback(end_attack)
@@ -564,6 +569,7 @@ func resolve_contact(i: int, damage: float, effect: int = -1) -> void:
 	apply_hit(i,damage)
 
 func end_attack() -> void:
+	stop_weapon_trail()
 	hero.call("idle")
 	attack_busy = false
 	hero.rotation.y = PI
@@ -731,3 +737,19 @@ func update_camera_impact(delta: float) -> void:
 	camera_impact = move_toward(camera_impact,0.0,delta*.55)
 	camera.h_offset = sin(elapsed*72.0)*camera_impact
 	camera.v_offset = cos(elapsed*57.0)*camera_impact*.45
+
+func start_weapon_trail(effect: int) -> void:
+	stop_weapon_trail()
+	# The current character adapter exposes the animated weapon pivot.
+	var anchor = hero.get("weapon")
+	if not is_instance_valid(anchor) or not anchor is Node3D:
+		return
+	var trail = WeaponTrail.new()
+	add_child(trail)
+	trail.configure(anchor,str(hero.get("grip")),effect)
+	current_trail = trail
+
+func stop_weapon_trail() -> void:
+	if is_instance_valid(current_trail):
+		current_trail.call("stop_recording")
+	current_trail = null
