@@ -538,7 +538,7 @@ func _process(delta: float) -> void:
 			update_enemy_attacks(delta)
 
 	hud.text = "DUNGEON GAUNTLET  v%s\n%s  ·  Encounter %d  |  Best %d" % [version,"Hollow Caverns" if room.get("biome")==&"cave" else "Forgotten Crypt",wave,best]
-	var snapshot := {"hp":hp,"maximum":max_hp,"rage":rage,"act":act,"encounter":wave,"gold":gold}
+	var snapshot: Dictionary = {"hp":hp,"maximum":max_hp,"rage":rage,"act":act,"encounter":wave,"gold":gold}
 	if snapshot!=hud_snapshot:
 		cartoon_hud.set_hero(snapshot,hud_snapshot.is_empty())
 		hud_snapshot = snapshot
@@ -587,6 +587,7 @@ func finish_wave() -> void:
 	for offer in boon_offers:
 		var card := VisualReward.new()
 		row.add_child(card)
+		card.custom_minimum_size = Vector2(144,334)
 		card.size = Vector2(144,334)
 		var unit := "%" if offer.id in ["armor","cooldown"] else ""
 		card.configure({"id":offer.id,"name":offer.name,"rarity":offer.rarity,"stat":"+%d%s" % [offer.value,unit],"effect":str(offer.id).capitalize(),"art":offer.id})
@@ -1315,21 +1316,42 @@ func comparison(parent: Container,item: Dictionary) -> void:
 func inspect_offer(item: Dictionary) -> void:
 	if phase!="item_offer":
 		return
-	var panel := inventory_panel("COMPARE EQUIPMENT")
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	panel.add_child(scroll)
-	var details := VBoxContainer.new()
-	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(details)
-	comparison(details,item)
-	inventory_label(details,"Price: %d gold" % int(item.price) if shop_mode else "Choose to equip or keep in your bag")
-	var equip_button := inventory_button(panel,"Buy & equip" if shop_mode else "Equip",take_item.bind(item,true))
-	equip_button.disabled = (shop_mode and gold<int(item.price)) or (gear.has(item.slot) and backpack.size()>=BAG_CAPACITY)
-	var store_button := inventory_button(panel,"Buy & store" if shop_mode else "Keep in backpack",take_item.bind(item,false))
-	store_button.disabled = backpack.size()>=BAG_CAPACITY or (shop_mode and gold<int(item.price))
-	inventory_button(panel,"Back",close_inventory_layer)
+	show_cartoon_comparison(item,true,-1)
+
+func show_cartoon_comparison(item: Dictionary,offer: bool,index: int) -> void:
+	close_inventory_layer()
+	inventory_layer = CanvasLayer.new()
+	inventory_layer.layer = 18
+	add_child(inventory_layer)
+	var background := ColorRect.new()
+	inventory_layer.add_child(background)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	background.color = CartoonSkin.INK
+	var view := CartoonInventory.new()
+	background.add_child(view)
+	view.size = Vector2(480,800)
+	var effects: Dictionary = {}
+	for id in ["bloodrage","worldbreaker","storm","spellbreaker","endless_rage"]:
+		effects[id] = legendary_description(id)
+	view.compare(item,gear.get(item.slot,{}),effects)
+	# Replace the preview's generic actions with context-sensitive live actions.
+	for child in view.get_children():
+		if child is Button and child.position.y>=649:
+			child.hide()
+	CartoonSkin.label(background,"COMPARE EQUIPMENT",Rect2(0,8,480,42),26)
+	if offer:
+		CartoonSkin.label(background,("%d gold" % item.price) if shop_mode else "Choose equipment",Rect2(0,48,480,30),18)
+		var equip_button := CartoonSkin.button(background,"Buy & equip" if shop_mode else "Equip",Rect2(16,649,218,54),take_item.bind(item,true),true)
+		equip_button.disabled = (shop_mode and gold<int(item.price)) or (gear.has(item.slot) and backpack.size()>=BAG_CAPACITY)
+		var keep_button := CartoonSkin.button(background,"Buy & keep" if shop_mode else "Keep in bag",Rect2(246,649,218,54),take_item.bind(item,false))
+		keep_button.disabled = backpack.size()>=BAG_CAPACITY or (shop_mode and gold<int(item.price))
+		CartoonSkin.button(background,"Back",Rect2(150,737,180,49),close_inventory_layer)
+	else:
+		CartoonSkin.button(background,"Equip",Rect2(16,649,144,54),equip_from_bag.bind(index),true)
+		if phase=="item_offer" and shop_mode:
+			CartoonSkin.button(background,"Sell %d" % resale_price(item),Rect2(168,649,144,54),sell_from_bag.bind(index))
+		CartoonSkin.button(background,"Discard",Rect2(320,649,144,54),confirm_discard.bind(index))
+		CartoonSkin.button(background,"Back",Rect2(150,737,180,49),open_inventory)
 
 func open_inventory() -> void:
 	if phase!="map" and not (phase=="item_offer" and shop_mode):
@@ -1383,21 +1405,7 @@ func inspect_equipped(slot: String) -> void:
 func inspect_backpack(index: int) -> void:
 	if index<0 or index>=backpack.size():
 		return
-	var item: Dictionary = backpack[index]
-	var panel := inventory_panel("COMPARE EQUIPMENT")
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	panel.add_child(scroll)
-	var details := VBoxContainer.new()
-	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(details)
-	comparison(details,item)
-	inventory_button(panel,"Equip",equip_from_bag.bind(index))
-	if phase=="item_offer" and shop_mode:
-		inventory_button(panel,"Sell for %d gold" % resale_price(item),sell_from_bag.bind(index))
-	inventory_button(panel,"Discard",confirm_discard.bind(index))
-	inventory_button(panel,"Back",open_inventory)
+	show_cartoon_comparison(backpack[index],false,index)
 
 func equip_from_bag(index: int) -> void:
 	if phase!="map" and not (phase=="item_offer" and shop_mode):
@@ -1449,14 +1457,23 @@ func show_relic_choices() -> void:
 	clear_rewards()
 	status.text = "Choose a relic"
 	for relic in relic_offers:
+		var row := HBoxContainer.new()
+		rewards.add_child(row)
+		var art := TextureRect.new()
+		art.texture = CartoonSkin.art(str(relic.id))
+		art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		art.custom_minimum_size = Vector2(76,76)
+		row.add_child(art)
 		var b := Button.new()
 		b.text = "%s\n%s" % [relic.name,relic.description]
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		b.custom_minimum_size = Vector2(310,88)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size.y = 88
 		b.add_theme_font_size_override("font_size",15)
 		style_rarity(b,int(relic.rarity))
 		b.pressed.connect(take_relic.bind(str(relic.id)))
-		rewards.add_child(b)
+		row.add_child(b)
 
 func take_relic(id: String) -> void:
 	if phase!="relic_choice" or owns_relic(id):
@@ -1530,6 +1547,6 @@ func resume_combat() -> void:
 	pause_layer = null
 
 func cartoon_motion(actor: Node3D,move: String) -> void:
-	var visual := actor.get_node_or_null("CartoonLayer")
+	var visual: Node = actor.get_node_or_null("CartoonLayer")
 	if is_instance_valid(visual):
 		visual.call("animate",move)
