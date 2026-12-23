@@ -12,6 +12,9 @@ const BOSS_FINAL_WINDUP := 2.6
 var dungeon = DungeonMap.new()
 var loot = Loot.new()
 var act := 1
+var camp: Control
+var drain_left := 0.
+var reprisal := false
 var gold := 0
 var room_kind := "combat"
 var boon_offers: Array[Dictionary] = []
@@ -66,14 +69,13 @@ var version: String = str(ProjectSettings.get_setting("application/config/versio
 var phase: String = "combat"
 var pending_side: int = 1
 var pending_destination: StringName = &"cave"
-var loot_offer: Array[int] = []
 var gear: Dictionary = {}
 var deaths_pending: int = 0
 var gear_power: float = 0
 var gear_hp: float = 0
 
 var ability_colors = [Color("#f18a4d"),Color("#55b9ff"),Color("#d4ac69"),Color("#e35b69"),Color("#f3cf65"),Color("#98bfff")]
-const GEAR = [{"slot":"weapon","id":"cleaver","name":"Bone Cleaver","damage":8,"health":0},{"slot":"weapon","id":"eclipse","name":"Runic Greatsword","damage":14,"health":0},{"slot":"helmet","id":"barbute","name":"Iron Helm","damage":0,"health":20},{"slot":"helmet","id":"horns","name":"Horned War Helm","damage":2,"health":32},{"slot":"shoulders","id":"spikes","name":"Iron Pauldrons","damage":2,"health":15},{"slot":"shoulders","id":"wings","name":"Boneguard Shoulders","damage":4,"health":24}]
+const GEAR = Loot.GEAR
 
 var hp: float = 100
 var max_hp: float = 100
@@ -272,6 +274,10 @@ func start_run() -> void:
 	show_map()
 
 func next_wave() -> void:
+	boon_offers.clear()
+	item_offers.clear()
+	drain_left = 5.
+	reprisal = false
 	relic_reward_resolved = false
 	if owns_relic("hourglass"):
 		rage = maxf(rage,25.0)
@@ -290,10 +296,10 @@ func next_wave() -> void:
 	var boss = room_kind == "boss"
 	hero_visual.base.x = 94 if boss else 118
 	hero_visual.stride(0.)
-	var count = 1 if boss else (3 if room_kind=="elite" else mini(3,1+wave%3))
+	var count = Loot.count_for(room_kind,loot.row,act)
 	for i in range(count):
 		var kinds = ["Bonecrawler","Flesh Hound","Grave Hexer"] if room.get("biome")==&"cave" else ["Crypt Guard","Grave Hexer","Bonecrawler"]
-		var kind: String = ("Broodmother" if room.get("biome")==&"cave" else "Bone King") if boss else kinds[(i+wave-1)%3]
+		var kind: String = ("Broodmother" if room.get("biome")==&"cave" else "Bone King") if boss else kinds[Loot.enemy_index(i,loot.row,act,room_kind)]
 		# x, baseline and width in the same 480x800 space as the approved stage.
 		var feet := Vector3(351,481,147)
 		var tag := Vector2(325,260)
@@ -311,10 +317,10 @@ func next_wave() -> void:
 			tag = Vector2(325,297)
 		var n = character(true,boss,kind,feet)
 		n.position = room.call("enemy_spawns",count)[i]
-		var life = (65.0+wave*11.0)*(3.0 if boss else (1.35 if room_kind=="elite" else 1.0))
+		var life = Loot.life_for(room_kind,loot.row,act)
 		var magic: bool = kind in ["Grave Hexer","Bone King"]
 		var period: float = 4.8 if magic else (2.9 if kind=="Flesh Hound" else 3.8)
-		foes.append({"node":n,"hp":life,"max":life,"name":kind,"magic":magic,"period":period,"timer":randf_range(1.9,3.8)+i*.45,"warned":false})
+		foes.append({"node":n,"hp":life,"max":life,"name":kind,"magic":magic,"period":period,"timer":3.0+i*1.6,"warned":false})
 		if boss:
 			foes[i]["boss"] = true
 			foes[i]["attack_index"] = 0
@@ -344,15 +350,17 @@ func apply_hit(i: int, amount: float) -> void:
 	var actual_damage := minf(float(f.hp),amount)
 	f.hp = maxf(0,f.hp-amount)
 	if owns_relic("ancient_fang"):
-		hp = minf(max_hp,hp+actual_damage*.03)
+		var drain := minf(drain_left,actual_damage*.02)
+		drain_left -= drain
+		hp = minf(max_hp,hp+drain)
 	var n = f.node
 	n.hit()
 	cartoon_motion(n,"hit")
 	n.get_node("CartoonLayer").number(int(amount))
 	if f.hp <= 0:
 		if owns_relic("bloodstone"):
-			hp = minf(max_hp,hp+5.0)
-		if wrath_left>0 and has_legendary("bloodrage") and wrath_extension<6.0:
+			hp = minf(max_hp,hp+2.0)
+		if wrath_left>0 and has_legendary("bloodrage") and wrath_extension<4.0:
 			wrath_left += 2.0
 			wrath_extension += 2.0
 		deaths_pending += 1
@@ -374,7 +382,8 @@ func use_ability(i: int) -> void:
 		rage = 0
 		wrath_cooldown = 25.0
 		if has_legendary("endless_rage"):
-			cooldowns = [0.0,0.0,0.0,0.0,0.0]
+			for slot in cooldowns.size():
+				cooldowns[slot] = maxf(0.,cooldowns[slot]-3.)
 		if ultimate=="Wrath":
 			wrath_left = 8.0
 			hero_visual.start_wrath()
@@ -416,9 +425,8 @@ func use_ability(i: int) -> void:
 
 func _process(delta: float) -> void:
 	elapsed += delta
-	if phase != "menu" and phase != "dead":
-		wrath_cooldown = maxf(0,wrath_cooldown-delta)
 	if active:
+		wrath_cooldown = maxf(0,wrath_cooldown-delta)
 		wrath_left = maxf(0,wrath_left-delta)
 		if wrath_left<=0 and whirlwind_hits==0 and hero_visual.active!="":
 			hero_visual.stop()
@@ -433,8 +441,9 @@ func _process(delta: float) -> void:
 			cooldowns[i] = maxf(0,cooldowns[i]-delta)
 		auto_timer -= delta
 		if auto_timer<=0 and not attack_busy and attack_queue.is_empty() and whirlwind_hits==0:
-			auto_timer = float(gear.get("weapon",{}).get("speed",0.9))/(1.3 if wrath_left>0 else 1.0)
-			queue_attack(selected,power)
+			auto_timer = maxf(.75,float(gear.get("weapon",{}).get("speed",0.9))/(1.2 if wrath_left>0 else 1.0))
+			queue_attack(selected,power*(1.4 if reprisal else 1.))
+			reprisal = false
 			rage = minf(100,rage+8+rage_bonus+(2.0 if owns_relic("ember_core") else 0.0))
 		var alive = 0
 		for f in foes:
@@ -484,6 +493,11 @@ func finish_wave() -> void:
 		var file = FileAccess.open(save_path,FileAccess.WRITE)
 		if file:
 			file.store_string(str(best))
+	if room_kind in ["elite","boss"] or randf()<.25:
+		show_item_choices(room_kind,false)
+		if room_kind=="boss" and act==1:
+			status.text = "Victory  •  Choose gear, then your ultimate"
+		return
 	status.text = "VICTORY — Choose a blessing"
 	clear_rewards()
 	boon_offers = loot.boons(room_kind)
@@ -511,15 +525,10 @@ func take_boon(offer: Dictionary) -> void:
 			max_hp += value
 			hp += value
 		"heal": hp = minf(max_hp,hp+value)
-		"rage": rage_bonus += value
-		"cooldown": cooldown_bonus = minf(40,cooldown_bonus+value)
-		"armor": armor_bonus = minf(45,armor_bonus+value)
-	if room_kind=="elite" or room_kind=="boss":
-		show_item_choices(room_kind,false)
-	elif randf()<.25:
-		show_item_choices("combat",false)
-	else:
-		finish_node()
+		"rage": rage_bonus = minf(4.,rage_bonus+value)
+		"cooldown": cooldown_bonus = minf(25,cooldown_bonus+value)
+		"armor": armor_bonus = minf(25,armor_bonus+value)
+	finish_node()
 
 func style_rarity(b: Button,tier: int) -> void:
 	var color := Color(Loot.COLORS[tier])
@@ -579,7 +588,7 @@ func queue_attack(i: int, damage: float, effect: int = -1) -> void:
 		apply_hit(i,damage)
 		return
 	if wrath_left>0:
-		damage *= 1.0+.5*ability_multiplier(4)
+		damage *= 1.0+.3*ability_multiplier(4)
 	attack_queue.append({"index":i,"damage":damage,"effect":effect})
 	play_next_attack()
 
@@ -634,11 +643,13 @@ func interrupt_target() -> void:
 	var f: Dictionary = foes[selected]
 	if f.hp > 0 and f.magic and f.timer <= warning_window(f):
 		cancel_enemy_cast(f)
+		if has_legendary("tempo"):
+			wrath_cooldown = maxf(0.,wrath_cooldown-1.)
 		cartoon_motion(f.node,"hit")
 		status.text = "Interrupted: " + f.name
 		audio.play_sound("interrupt")
 		if has_legendary("spellbreaker"):
-			cooldowns[4] = 0.0
+			cooldowns[4] = maxf(0.,cooldowns[4]-2.)
 
 func update_enemy_attacks(delta: float) -> void:
 	for f in foes:
@@ -659,14 +670,17 @@ func update_enemy_attacks(delta: float) -> void:
 		cartoon_motion(f.node,"cast" if f.magic else "attack")
 		var blocked: bool = not f.magic and shield > 0
 		var magic_hit: bool = f.magic
-		var damage: float = (5.0+wave*1.3)*(1.55 if f.magic else 1.0)
+		var damage: float = Loot.hit_for(room_kind,loot.row,act)*(1.55 if f.magic else 1.0)
 		if boss_attack:
 			damage = max_hp*float(f.damage_fraction)*(1.12 if f.enraged else 1.0)
 			camera_impact = .16 if not blocked else .06
 		if blocked:
 			damage *= .2
+			reprisal = has_legendary("riposte")
 			if owns_relic("warding_rune"):
 				rage = minf(100,rage+5.0)
+		if has_legendary("bulwark") and hp<max_hp*.3:
+			damage *= .85
 		if owns_relic("iron_heart"):
 			damage *= .9
 		hp = maxf(0,hp-damage*(1.0-armor_bonus/100.0))
@@ -725,47 +739,7 @@ func begin_travel(side: int, destination: StringName) -> void:
 func show_gear_rewards() -> void:
 	if phase != "chest":
 		return
-	audio.play_sound("loot")
-	phase = "gear"
-	status.text = "Choose a piece of equipment"
-	clear_rewards()
-	var ids: Array[int] = []
-	for i in range(GEAR.size()):
-		ids.append(i)
-	ids.shuffle()
-	loot_offer = ids.slice(0,3)
-	for i in loot_offer:
-		var item: Dictionary = GEAR[i]
-		var b = Button.new()
-		b.text = "%s  (+%d DMG / +%d HP)" % [item.name,item.damage,item.health]
-		b.custom_minimum_size.y = 55
-		b.pressed.connect(equip_reward.bind(i))
-		rewards.add_child(b)
-
-func equip_reward(i: int) -> void:
-	if phase != "gear" or not loot_offer.has(i):
-		return
-	var item: Dictionary = GEAR[i]
-	if not hero.call("equip",item.slot,item.id):
-		status.text = "Equipment unavailable — choose another item"
-		return
-	if item.slot=="weapon":
-		hero_visual.equip_weapon(item.id)
-	else:
-		hero_visual.suppress_original()
-	phase = "travel"
-	var previous: Dictionary = gear.get(item.slot,{})
-	var delta_damage: float = float(item.damage)-float(previous.get("damage",0))
-	var delta_health: float = float(item.health)-float(previous.get("health",0))
-	audio.play_sound("loot")
-	gear[item.slot] = item
-	power += delta_damage
-	max_hp += delta_health
-	hp = clampf(hp+maxf(delta_health,0),1,max_hp)
-	gear_power += delta_damage
-	gear_hp += delta_health
-	rewards.hide()
-	begin_travel(pending_side,pending_destination)
+	show_item_choices("treasure",false)
 
 func on_enemy_death_finished() -> void:
 	deaths_pending = maxi(0,deaths_pending-1)
@@ -860,6 +834,8 @@ func choose_node(id: int) -> void:
 	map_layer.queue_free()
 	map_layer = null
 	room_kind = dungeon.current_type()
+	loot.act = act
+	loot.row = dungeon.nodes[id].row
 	phase = "room"
 	for f in foes:
 		if is_instance_valid(f.node):
@@ -868,15 +844,12 @@ func choose_node(id: int) -> void:
 		"combat","elite","boss": next_wave()
 		"treasure": show_item_choices("treasure",false)
 		"shop": show_item_choices("shop",true)
-		"campfire":
-			clear_rewards()
-			status.text = "Campfire — Rest or train"
-			add_choice("Rest: heal 30% max HP",campfire_choice.bind(true))
-			add_choice("Train: +3 damage",campfire_choice.bind(false))
+		"campfire": show_camp()
 		"event":
 			clear_rewards()
 			status.text = "A mysterious shrine"
-			add_choice("Offer 10 HP for 30 gold",event_choice.bind(true))
+			add_choice("Risk 10 HP for 18–45 gold",event_choice.bind(true))
+			rewards.get_child(0).disabled = hp<=10
 			add_choice("Leave safely",event_choice.bind(false))
 
 func add_choice(label: String,callback: Callable) -> void:
@@ -886,21 +859,42 @@ func add_choice(label: String,callback: Callable) -> void:
 	b.pressed.connect(callback)
 	rewards.add_child(b)
 
+func show_camp() -> void:
+	rewards.hide()
+	status.text = ""
+	camp = Control.new()
+	rewards.get_parent().add_child(camp)
+	camp.size = Vector2(480,800)
+	CartoonSkin.panel(camp,Rect2(0,0,480,800),CartoonSkin.INK)
+	CartoonSkin.pic(camp,"rest",Rect2(0,0,480,480))
+	CartoonSkin.panel(camp,Rect2(9,414,462,325),CartoonSkin.PANEL,Color("746189"),22)
+	CartoonSkin.label(camp,"Crystal Hollow",Rect2(0,379,480,61),42)
+	var after := minf(max_hp,hp+max_hp*.3)
+	CartoonSkin.label(camp,"HP %.1f / %d    •    Choose one" % [hp,max_hp],Rect2(0,443,480,32),21,CartoonSkin.GOLD)
+	for i in 2:
+		var x := 60+207*i
+		CartoonSkin.pic(camp,["heal","damage"][i],Rect2(x+16,482,124,124))
+		var benefit := "+%.1f HP → %.1f" % [after-hp,after] if i==0 else "+1 damage this run"
+		CartoonSkin.label(camp,benefit,Rect2(x-24,608,204,36),18)
+		CartoonSkin.button(camp,["Rest","Train"][i],Rect2(x,655,156,56),campfire_choice.bind(i==0),i==0)
+
 func campfire_choice(rest: bool) -> void:
 	if phase!="room" or room_kind!="campfire":
 		return
 	if rest:
 		hp = minf(max_hp,hp+max_hp*.3)
 	else:
-		power += 3
+		power += 1
+	camp.queue_free()
 	finish_node()
 
 func event_choice(accept: bool) -> void:
 	if phase!="room" or room_kind!="event":
 		return
 	if accept:
-		hp = maxf(1,hp-10)
-		gold += 30
+		if hp<=10: return
+		hp -= 10
+		gold += randi_range(18,45)
 	finish_node()
 
 func show_item_choices(source: String,shop: bool) -> void:
@@ -959,10 +953,8 @@ func equip_item(item: Dictionary) -> bool:
 	var damage_delta: float = float(item.damage)-float(previous.get("damage",0))
 	var health_delta: float = float(item.health)-float(previous.get("health",0))
 	gear[item.slot] = item
-	if item.slot=="weapon":
-		hero_visual.equip_weapon(item.id)
-	else:
-		hero_visual.suppress_original()
+	hero_visual.suppress_original()
+	cartoon_canvas.dress(gear)
 	power += damage_delta
 	max_hp += health_delta
 	# Equipment swapping must never produce repeatable free healing.
@@ -977,7 +969,7 @@ func finish_node() -> void:
 	if phase in ["map","combat","dead","menu","ability_choice","ultimate_choice","relic_choice"]:
 		return
 	rewards.hide()
-	if room_kind=="elite" or room_kind=="boss":
+	if room_kind=="elite" or (room_kind=="boss" and act>1):
 		var locked: Array[int] = []
 		for i in [0,3,5]:
 			if not unlocked.has(i):
@@ -999,18 +991,17 @@ func learn_ability(i: int) -> void:
 	after_skill_reward()
 
 func after_skill_reward() -> void:
-	if not relic_reward_resolved and room_kind in ["elite","boss"]:
+	if not relic_reward_resolved and room_kind=="boss" and act>1:
 		relic_reward_resolved = true
-		if room_kind=="boss" or randf()<.65:
-			relic_offers = Relics.offers(owned_relics)
-			if not relic_offers.is_empty():
-				show_relic_choices()
-				return
+		relic_offers = Relics.offers(owned_relics)
+		if not relic_offers.is_empty():
+			show_relic_choices()
+			return
 	if room_kind=="boss" and act==1 and ultimate=="":
 		phase = "ultimate_choice"
 		clear_rewards()
 		status.text = "Choose your ultimate"
-		add_choice("Wrath\n+50% damage / +30% speed for 8s",choose_ultimate.bind("Wrath"))
+		add_choice("Wrath\n+30% damage / +20% speed for 8s",choose_ultimate.bind("Wrath"))
 		add_choice("Whirlwind\n4 area hits over 3s",choose_ultimate.bind("Whirlwind"))
 		return
 	advance_map()
@@ -1032,10 +1023,11 @@ func advance_map() -> void:
 	show_map()
 
 func ability_multiplier(i: int) -> float:
-	var weapon: Dictionary = gear.get("weapon",{})
-	var affixes: Dictionary = weapon.get("affixes",{})
+	var bonus := 0.
 	var key: String = ultimate if i==4 and ultimate!="" else ABILITY_NAMES[i]
-	return 1.0+float(affixes.get(key,0))/100.0
+	for item in gear.values():
+		bonus += float(item.get("affixes",{}).get(key,0))
+	return 1.+minf(25.,bonus)/100.
 
 func has_legendary(id: String) -> bool:
 	for item in gear.values():
@@ -1048,8 +1040,11 @@ func legendary_description(id: String) -> String:
 		"bloodrage": return "Wrath kills extend duration"
 		"worldbreaker": return "Whirlwind: extra fire damage"
 		"storm": return "Whirlwind interrupts casts"
-		"spellbreaker": return "Interrupt resets Slam"
-		"endless_rage": return "Ultimate resets other skills"
+		"spellbreaker": return "Interrupt cuts Slam cooldown by 2s"
+		"endless_rage": return "Ultimate cuts skill cooldowns by 3s"
+		"bulwark": return "15% less damage below 30% HP"
+		"riposte": return "Block empowers next auto by 40%"
+		"tempo": return "Interrupt cuts ultimate cooldown by 1s"
 	return ""
 
 func refresh_ultimate_button() -> void:
@@ -1064,7 +1059,7 @@ func whirlwind_pulse() -> void:
 			continue
 		var amount := power*ability_multiplier(4)
 		if has_legendary("worldbreaker"):
-			amount += power*.35
+			amount += power*.2
 		apply_hit(i,amount)
 
 func close_inventory_layer() -> void:
@@ -1183,7 +1178,7 @@ func show_cartoon_comparison(item: Dictionary,offer: bool,index: int) -> void:
 	background.add_child(view)
 	view.size = Vector2(480,800)
 	var effects: Dictionary = {}
-	for id in ["bloodrage","worldbreaker","storm","spellbreaker","endless_rage"]:
+	for id in ["bloodrage","worldbreaker","storm","spellbreaker","endless_rage","bulwark","riposte","tempo"]:
 		effects[id] = legendary_description(id)
 	view.compare(item,gear.get(item.slot,{}),effects)
 	# Replace the preview's generic actions with context-sensitive live actions.

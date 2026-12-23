@@ -81,7 +81,7 @@ func animate(move: String) -> void:
 		shield_tween = stage.shield.create_tween().set_trans(Tween.TRANS_SINE)
 		shield_tween.tween_property(stage.shield,"position",Vector3(54,73,4),.15)
 		shield_tween.tween_interval(.41)
-		shield_tween.tween_property(stage.shield,"position",Vector3(-12,49,3),.24)
+		shield_tween.tween_property(stage.shield,"position",Vector3(-32,52,5),.24)
 		return
 	if move=="hit" and fighter.action and fighter.action.is_running():
 		var flash := body.create_tween()
