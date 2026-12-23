@@ -7,7 +7,8 @@ signal encounter_ready
 signal chest_opening
 signal chest_opened
 
-const ART := {&"cave": preload("cave.png"), &"crypt": preload("crypt.png")}
+const CARTOON_HALL = preload("res://ui/cartoon/art/hall.webp")
+const ART := {&"cave": CARTOON_HALL, &"crypt": CARTOON_HALL}
 const SINGLE := {&"cave":"res://environments/passage.png", &"crypt":"res://environments/sanctum.png"}
 var banks := preload("depth.gd").new()
 var previous := Sprite3D.new()
@@ -40,7 +41,7 @@ func _ready() -> void:
 	# Parallel to the camera, well behind the entire combat volume.
 	add_child(backdrop)
 	backdrop.transform = camera.transform.translated_local(Vector3(0,0,-26))
-	backdrop.pixel_size = HEIGHT / 1536
+	backdrop.pixel_size = HEIGHT / float(CARTOON_HALL.get_height())
 	backdrop.transparent = false
 	backdrop.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	add_child(previous)
@@ -118,7 +119,7 @@ func _set_room(id: StringName) -> void:
 	previous.texture = null
 	backdrop.flip_h = false
 	backdrop.texture = ART[id]
-	banks.dress(id==&"crypt")
+	banks.hide()
 	key.light_color = Color("ffdeb8") if id == &"cave" else Color("dbc1ff")
 	rim.light_color = Color("54dcff") if id == &"cave" else Color("52ffab")
 	dust.color = Color("ffcb73") if id == &"cave" else Color("92ffce")
