@@ -56,6 +56,9 @@ func item(base: Dictionary, source: String, act: int) -> Dictionary:
 	if result.slot == "weapon":
 		result.family = FAMILIES[rng.randi_range(0,FAMILIES.size()-1)]
 		var family_index: int = FAMILIES.find(result.family)
+		var models: Array = [["dawn","eclipse","flamefang"],["cleaver","deathbringer","worldbreaker"],["spear","glaive","eye_of_the_storm"]][family_index]
+		result.id = models[rng.randi_range(0,models.size()-1)]
+		result.name = str(result.id).replace("_"," ").capitalize()
 		result.speed = [0.9,1.25,1.1][family_index]
 		result.damage = roundi(float(result.damage)*[1.0,1.35,1.15][family_index])
 		var pool: Array = AFFIXES.duplicate()
@@ -67,14 +70,17 @@ func item(base: Dictionary, source: String, act: int) -> Dictionary:
 			match result.family:
 				"Sword":
 					result.name = "Bloodrage"
+					result.id = "bloodrage"
 					result.legendary = "bloodrage"
 					result.affixes["Wrath"] = 25
 				"Axe":
 					result.name = "Worldbreaker"
+					result.id = "worldbreaker"
 					result.legendary = "worldbreaker"
 					result.affixes["Whirlwind"] = 30
 				"Polearm":
 					result.name = "Eye of the Storm"
+					result.id = "eye_of_the_storm"
 					result.legendary = "storm"
 					result.affixes["Whirlwind"] = 30
 		elif result.slot=="helmet":
