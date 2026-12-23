@@ -1,0 +1,8 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://ui/visuals/preview.gd" id="1"]
+
+[node name="PathsAndPower" type="Control"]
+offset_right = 480.0
+offset_bottom = 800.0
+script = ExtResource("1")
