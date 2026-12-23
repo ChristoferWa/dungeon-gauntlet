@@ -1,141 +1,133 @@
 extends Node3D
-const Skin = preload("res://ui/cartoon/skin.gd")
+# Bind an authoritative actor to one fighter in the approved portrait stage.
 const Forge = preload("res://equipment/forge.gd")
+const Stage = preload("res://ui/cartoon/stage.gd")
+const S = preload("res://ui/cartoon/skin.gd")
+const KINDS := {"Warrior":0,"Bonecrawler":1,"Crypt Guard":2,"Grave Hexer":3,"Bone King":2,"Flesh Hound":4,"Broodmother":5}
 
-var actor: Node3D
-var visual_root: Node2D
-var pose: Node2D
-var body: Sprite2D
-var held: Sprite2D
-var guard: Sprite2D
-var clock := 0.0
-var action: Tween
-var dying := false
-var finished := false
-var reference_width := 150.0
-var weapon_rest := 0.0
+var stage: Stage
+var fighter: Dictionary
+var body: Sprite3D
+var anchor: Node3D
+var base: Vector3
+var approach := Vector3.ZERO
+var active := ""
+var glow: Sprite3D
+var spin := 0.0
+var perspective := 1.0
+var shield_tween: Tween
+var blade_color := Color.WHITE
 
-func attach(source: Node3D, kind: String, canvas: Node2D) -> void:
-	actor = source
+func attach(kind: String, canvas: Stage, placement: Vector3) -> void:
+	stage = canvas
 	suppress_original()
-	visual_root = Node2D.new()
-	canvas.add_child(visual_root)
-	pose = Node2D.new()
-	visual_root.add_child(pose)
-	var index: int = {"Warrior":0,"Bonecrawler":1,"Crypt Guard":2,"Grave Hexer":3,"Bone King":2}.get(kind,1)
-	reference_width = 170.0 if kind=="Warrior" else (196.0 if kind=="Bone King" else 144.0)
-	body = make_sprite("actor"+str(index),reference_width,Vector2.ZERO)
-	body.position.y = -body.texture.get_height()*body.scale.y*.5
 	if kind=="Warrior":
-		held = make_sprite("sword",114.0,Vector2(70,-85))
-		guard = make_sprite("shield",77.0,Vector2(-12,-54))
-		weapon_rest = -.24
-	elif kind=="Grave Hexer":
-		held = make_sprite("ember_core",43.0,Vector2(-55,-102))
-	else:
-		held = make_sprite("axe",83.0,Vector2(-64,-77))
-	if is_instance_valid(held):
-		held.flip_h = kind!="Warrior"
-		held.rotation = weapon_rest
-	sync()
+		stage.weapon = "sword"
+	fighter = stage.fighter(KINDS[kind],placement.x,placement.y,placement.z)
+	body = fighter.sprite
+	anchor = fighter.anchor
+	base = anchor.position
+	if kind!="Warrior":
+		return
+	glow = preload("res://environments/radial.gd").new(Color.WHITE,255)
+	anchor.add_child(glow)
+	glow.position.y = 70
+	glow.rotation = Vector3.ZERO
+	glow.scale.y = .94
+	glow.render_priority = -2
+	glow.hide()
 
 func suppress_original() -> void:
-	if not is_instance_valid(actor):
-		return
-	var original: Node3D = actor.get("rig")
-	if not is_instance_valid(original):
-		return
-	original.hide()
-	for instance in original.find_children("*","VisualInstance3D",true,false):
+	# Hide the entire subtree, including future gear, particles and death debris.
+	get_parent().hide()
+	get_parent().rig.hide()
+	for instance in get_parent().find_children("*","VisualInstance3D",true,false):
 		instance.layers = 0
-
-func make_sprite(id: String, width: float, at: Vector2) -> Sprite2D:
-	var sprite := Sprite2D.new()
-	sprite.texture = Skin.art(id)
-	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	sprite.scale = Vector2.ONE*width/float(sprite.texture.get_width())
-	sprite.position = at
-	pose.add_child(sprite)
-	return sprite
-
-func sync() -> void:
-	if not is_instance_valid(actor) or not is_instance_valid(visual_root):
-		return
-	var cam := actor.get_viewport().get_camera_3d()
-	if not is_instance_valid(cam):
-		visual_root.hide()
-		return
-	visual_root.visible = actor.is_visible_in_tree() and not finished and not cam.is_position_behind(actor.global_position)
-	var feet := cam.unproject_position(actor.global_position)
-	visual_root.position = feet
-	visual_root.z_index = clampi(roundi(feet.y),0,1000)
-	visual_root.scale = Vector2.ONE*12.0/maxf(cam.size,0.01)
-
-func _process(delta: float) -> void:
-	if not is_instance_valid(actor) or not is_instance_valid(visual_root):
-		return
-	sync()
-	if dying:
-		return
-	clock += delta
-	var moving: bool = actor.get("motion") in ["walk","run"]
-	pose.position.y = -absf(sin(clock*12.0))*8.0 if moving else sin(clock*3.2)*1.5
-	body.scale.y = body.scale.x*(1.0+sin(clock*3.2)*.018)
 
 func equip_weapon(id: String) -> void:
 	suppress_original()
-	if not is_instance_valid(held):
-		return
 	var art: String = {"bloodrage":"bloodrage","worldbreaker":"worldbreaker","eye_of_the_storm":"storm"}.get(id,Forge.family(id))
-	held.texture = Skin.art(art)
-	held.scale = Vector2.ONE*(132.0 if Forge.family(id)=="polearm" else 114.0)/float(held.texture.get_width())
+	stage.equip(art)
+	stage.hero_blade.modulate = {"flamefang":Color("ff993c"),"deathbringer":Color("df8eff"),"eclipse":Color("92eaff"),"glaive":Color("acf88a")}.get(id,Color.WHITE)
+
+func aim_at(target: Node) -> void:
+	# Interpolate with the gameplay tween, keeping contact at the same instant.
+	var feet: Vector3 = target.base
+	perspective = .74 if feet.y > -330 else 1.
+	var contact_x := feet.x - 180.*perspective
+	var contact_y := feet.y - (40. if perspective<1. else 4.)
+	approach = Vector3(contact_x,contact_y,0)-base
+
+func stride(progress: float) -> void:
+	anchor.scale = Vector3.ONE*lerpf(1.,perspective,progress)
+	anchor.position = base + approach*progress + Vector3.UP*absf(sin(progress*TAU))*7.
+
+func travel(feet: Vector2) -> void:
+	anchor.position = Vector3(feet.x,-feet.y+absf(sin(stage.clock*12.))*7.,0)
+
+func prepare_swing(effect: int) -> void:
+	const COLORS := ["ffbf43","ffffff","65efff","ff4141","ffffff","508fff"]
+	stage.trail_color = Color(COLORS[effect]) if effect>=0 else Color("78dcff")
+	if active=="Wrath":
+		stage.trail_color = Color("ffaf33")
 
 func animate(move: String) -> void:
-	if dying or not is_instance_valid(pose):
+	if fighter.dead:
 		return
-	if action and action.is_running():
-		action.kill()
-	pose.rotation = 0.0
-	body.modulate = Color.WHITE
-	if is_instance_valid(held):
-		held.rotation = weapon_rest
-	if is_instance_valid(guard):
-		guard.position.x = -12.0
-	action = pose.create_tween().set_trans(Tween.TRANS_SINE)
-	var sign_x := 1.0 if actor.get("hero") else -1.0
-	match move:
-		"attack","cast":
-			if is_instance_valid(held):
-				action.tween_property(held,"rotation",weapon_rest-sign_x*.85,.08)
-				action.tween_property(held,"rotation",weapon_rest+sign_x*1.25,.12)
-				action.tween_property(held,"rotation",weapon_rest,.2)
-			else:
-				action.tween_interval(.2)
-		"hit":
-			body.modulate = Color(1.7,.45,.45)
-			action.tween_property(pose,"rotation",-sign_x*.15,.08)
-			action.tween_property(pose,"rotation",0.0,.18)
-			action.parallel().tween_property(body,"modulate",Color.WHITE,.18)
-		"block":
-			if is_instance_valid(guard):
-				action.tween_property(guard,"position:x",42.0,.15)
-				action.tween_interval(.5)
-				action.tween_property(guard,"position:x",-12.0,.18)
-			else:
-				action.tween_interval(.1)
-		"die":
-			dying = true
-			action.tween_property(pose,"rotation",-sign_x*1.45,.46)
-			action.parallel().tween_property(pose,"modulate:a",0.0,.46)
-			action.tween_callback(finish_death)
-		_:
-			action.tween_interval(.01)
+	# Blocking can coincide with a queued swing. Animate the shield independently.
+	if move=="block":
+		if shield_tween:
+			shield_tween.kill()
+		shield_tween = stage.shield.create_tween().set_trans(Tween.TRANS_SINE)
+		shield_tween.tween_property(stage.shield,"position",Vector3(54,73,4),.15)
+		shield_tween.tween_interval(.41)
+		shield_tween.tween_property(stage.shield,"position",Vector3(-12,49,3),.24)
+		return
+	if move=="hit" and fighter.action and fighter.action.is_running():
+		var flash := body.create_tween()
+		body.modulate = Color(2,.42,.44)
+		flash.tween_property(body,"modulate",Color.WHITE,.2)
+		return
+	stage.animate(stage.fighters.find(fighter),move)
 
-func finish_death() -> void:
-	finished = true
-	if is_instance_valid(visual_root):
-		visual_root.hide()
+func number(amount: int) -> void:
+	var y := 263. if base.y > -330 else -base.y-86.
+	var label := S.label(stage,str(amount),Rect2(base.x-85,y,64,32),26,S.GOLD)
+	var t := label.create_tween()
+	t.tween_property(label,"position:y",label.position.y-48,.55)
+	t.parallel().tween_property(label,"modulate:a",0.,.55).set_ease(Tween.EASE_IN)
+	t.tween_callback(label.queue_free)
+
+func start_wrath() -> void:
+	active = "Wrath"
+	blade_color = stage.hero_blade.modulate
+	stage.hero_blade.modulate = Color(1.7,.77,.26)
+	glow.modulate = Color("ff5400")
+	glow.show()
+
+func start_whirlwind() -> void:
+	active = "Whirlwind"
+	stage.trail_color = Color("5effff")
+	glow.modulate = Color("5effff")
+	glow.show()
+
+func _process(delta: float) -> void:
+	if active!="":
+		glow.modulate.a = .78+.21*sin(stage.clock*12.)
+	if active=="Whirlwind":
+		spin += delta*TAU*1.75
+		fighter.rig.rotation.y = spin
+
+func stop() -> void:
+	if active=="Wrath":
+		stage.hero_blade.modulate = blade_color
+	active = ""
+	glow.hide()
+	spin = 0.
+	fighter.rig.rotation.y = 0.
 
 func _exit_tree() -> void:
-	if is_instance_valid(visual_root):
-		visual_root.queue_free()
+	if is_instance_valid(stage):
+		stage.fighters.erase(fighter)
+	if is_instance_valid(anchor):
+		anchor.queue_free()

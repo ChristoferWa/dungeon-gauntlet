@@ -12,8 +12,12 @@ mkdir -p "$HOME/.local/share/godot/export_templates/${version}.stable" build/web
 cp "$tmp/templates/web_nothreads_release.zip" "$HOME/.local/share/godot/export_templates/${version}.stable/"
 editor="$tmp/Godot_v${version}-stable_linux.x86_64"
 chmod +x "$editor"
-"$editor" --headless --path . --editor --import --quit
-timeout 60 "$editor" --headless --path . --script tests/cartoon_live_smoke.gd
+# Godot can report script errors while returning a successful process status.
+"$editor" --headless --path . --editor --import --quit 2>&1 | tee "$tmp/import.log"
+! grep -q 'SCRIPT ERROR:' "$tmp/import.log" || exit 1
+timeout 60 "$editor" --headless --fixed-fps 30 --path . --script tests/cartoon_live_smoke.gd 2>&1 | tee "$tmp/live.log"
+! grep -q 'ERROR:' "$tmp/live.log" || exit 1
+grep -q 'Live cartoon smoke passed' "$tmp/live.log"
 "$editor" --headless --path . --export-release Web build/web/index.html
 test -s build/web/index.html
 test -s build/web/index.wasm

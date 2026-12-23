@@ -31,6 +31,9 @@ static func art(id:String) -> Texture2D:
 		var i := PLACES.find(id)
 		t.atlas = preload("art/places.webp")
 		t.region = Rect2(627*(i%2)+3,627*(i/2)+3,621,621)
+	elif id in ["actor4","actor5"]:
+		t.atlas = preload("art/beasts.webp")
+		t.region = Rect2(2,50,506,436) if id=="actor4" else Rect2(515,19,507,482)
 	elif id.begins_with("actor") or id=="portrait":
 		t.atlas = preload("art/party.webp")
 		t.region = Rect2(243,28,270,270) if id=="portrait" else FACES[int(id[-1])]
