@@ -14,7 +14,7 @@ editor="$tmp/Godot_v${version}-stable_linux.x86_64"
 chmod +x "$editor"
 # Godot can report script errors while returning a successful process status.
 "$editor" --headless --path . --editor --import --quit 2>&1 | tee "$tmp/import.log"
-! grep -q 'SCRIPT ERROR:' "$tmp/import.log" || exit 1
+! grep -q 'ERROR:' "$tmp/import.log" || exit 1
 timeout 60 "$editor" --headless --fixed-fps 30 --path . --script tests/cartoon_live_smoke.gd 2>&1 | tee "$tmp/live.log"
 ! grep -q 'ERROR:' "$tmp/live.log" || exit 1
 grep -q 'Live cartoon smoke passed' "$tmp/live.log"
@@ -24,6 +24,10 @@ grep -q "Progression checks failed = false" "$tmp/progression.log"
 timeout 60 "$editor" --headless --fixed-fps 30 --path . --script tests/armory.gd 2>&1 | tee "$tmp/armory.log"
 ! grep -q "ERROR:" "$tmp/armory.log" || exit 1
 grep -q "Armory checks failed = false" "$tmp/armory.log"
-"$editor" --headless --path . --export-release Web build/web/index.html
+timeout 60 "$editor" --headless --fixed-fps 30 --path . --script tests/depths.gd 2>&1 | tee "$tmp/depths.log"
+! grep -q "ERROR:" "$tmp/depths.log" || exit 1
+grep -q "Depths failed = false" "$tmp/depths.log"
+"$editor" --headless --path . --export-release Web build/web/index.html 2>&1 | tee "$tmp/export.log"
+! grep -q "ERROR:" "$tmp/export.log" || exit 1
 test -s build/web/index.html
 test -s build/web/index.wasm

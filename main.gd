@@ -11,6 +11,11 @@ const BOSS_WINDUP := 3.2
 const BOSS_FINAL_WINDUP := 2.6
 var dungeon = DungeonMap.new()
 var loot = Loot.new()
+const Worlds = preload("res://progression/worlds.gd")
+signal world_changed(definition: Dictionary)
+var run_seed := 0
+var completed := false
+var final_stats := {}
 var act := 1
 var camp: Control
 var drain_left := 0.
@@ -172,7 +177,7 @@ func build_room() -> void:
 	room.connect("encounter_ready",next_wave)
 	room.connect("chest_opened",show_gear_rewards)
 
-func character(skeleton: bool, boss: bool, kind: String = "Bonecrawler", placement := Vector3(118,495,177)) -> Node3D:
+func character(skeleton: bool, boss: bool, kind: String = "Bonecrawler", placement := Vector3(118,495,177), art_id := "") -> Node3D:
 	var n = Actor.new()
 	n.hide()
 	add_child(n)
@@ -184,7 +189,7 @@ func character(skeleton: bool, boss: bool, kind: String = "Bonecrawler", placeme
 	var visual := CartoonLayer.new()
 	visual.name = "CartoonLayer"
 	n.add_child(visual)
-	visual.attach("Warrior" if not skeleton else kind,cartoon_canvas,placement)
+	visual.attach("Warrior" if not skeleton else kind,cartoon_canvas,placement,art_id)
 	return n
 
 func build_ui() -> void:
@@ -252,7 +257,9 @@ func start_run() -> void:
 	hero = character(false,false)
 	hero_visual = hero.get_node("CartoonLayer")
 	hero.position = home
-	room.call("load_biome",&"cave")
+	completed = false
+	final_stats.clear()
+	run_seed = randi()
 	hp = 100
 	max_hp = 100
 	power = 12
@@ -270,7 +277,7 @@ func start_run() -> void:
 	rage_bonus = 0.0
 	cooldown_bonus = 0.0
 	armor_bonus = 0.0
-	dungeon.generate(act,randi())
+	enter_world()
 	show_map()
 
 func next_wave() -> void:
@@ -296,10 +303,12 @@ func next_wave() -> void:
 	var boss = room_kind == "boss"
 	hero_visual.base.x = 94 if boss else 118
 	hero_visual.stride(0.)
+	var variant := -1 if boss else Worlds.arena(run_seed,act,dungeon.nodes[dungeon.current_id])
+	room.present_arena(cartoon_canvas,variant,boss)
 	var count = Loot.count_for(room_kind,loot.row,act)
 	for i in range(count):
-		var kinds = ["Bonecrawler","Flesh Hound","Grave Hexer"] if room.get("biome")==&"cave" else ["Crypt Guard","Grave Hexer","Bonecrawler"]
-		var kind: String = ("Broodmother" if room.get("biome")==&"cave" else "Bone King") if boss else kinds[Loot.enemy_index(i,loot.row,act,room_kind)]
+		var actor := Worlds.enemy(act,loot.row,room_kind,i,variant)
+		var kind: String = actor.name
 		# x, baseline and width in the same 480x800 space as the approved stage.
 		var feet := Vector3(351,481,147)
 		var tag := Vector2(325,260)
@@ -315,18 +324,29 @@ func next_wave() -> void:
 		if count==3 and i==0:
 			feet = Vector3(351,521,132)
 			tag = Vector2(325,297)
-		var n = character(true,boss,kind,feet)
+		var n = character(true,boss,kind,feet,actor.id)
 		n.position = room.call("enemy_spawns",count)[i]
 		var life = Loot.life_for(room_kind,loot.row,act)
-		var magic: bool = kind in ["Grave Hexer","Bone King"]
-		var period: float = 4.8 if magic else (2.9 if kind=="Flesh Hound" else 3.8)
-		foes.append({"node":n,"hp":life,"max":life,"name":kind,"magic":magic,"period":period,"timer":3.0+i*1.6,"warned":false})
+		actor.merge({"node":n,"hp":life,"max":life,"timer":3.0+i*1.6,"warned":false})
+		foes.append(actor)
 		if boss:
 			foes[i]["boss"] = true
 			foes[i]["attack_index"] = 0
 			foes[i]["enraged"] = false
 			configure_boss_attack(foes[i],true)
 		cartoon_hud.add_target(tag,feet,select_target.bind(i))
+		if boss:
+			var visual: CartoonLayer = n.get_node("CartoonLayer")
+			var portrait := visual.portrait if visual.portrait else visual.body.texture
+			if portrait:
+				var icon := TextureRect.new()
+				icon.texture = portrait
+				icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				icon.position = Vector2(-60,8)
+				icon.size = Vector2(56,56)
+				cartoon_hud.enemies[i].tag.add_child(icon)
 	selected = 0
 	cooldowns = [0.0,0.0,0.0,0.0,0.0]
 	shield = 0
@@ -746,6 +766,7 @@ func on_enemy_death_finished() -> void:
 	deaths_pending = maxi(0,deaths_pending-1)
 
 func show_start_screen() -> void:
+	rewards.hide()
 	active = false
 	phase = "menu"
 	start_layer = CanvasLayer.new()
@@ -805,7 +826,7 @@ func show_map() -> void:
 	title_label.position = Vector2(12,12)
 	title_label.size = Vector2(456,65)
 	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title_label.text = "ACT %d — %s\nHP %d/%d   •   Gold %d" % [act,"Hollow Caverns" if act%2==1 else "Forgotten Crypt",int(hp),int(max_hp),gold]
+	title_label.text = "ACT %d — %s\nHP %d/%d   •   Gold %d" % [act,Worlds.world(act).name,int(hp),int(max_hp),gold]
 	title_label.add_theme_font_size_override("font_size",19)
 	var graph := VisualMap.new()
 	background.add_child(graph)
@@ -969,7 +990,7 @@ func equip_item(item: Dictionary) -> bool:
 	return true
 
 func finish_node() -> void:
-	if phase in ["map","combat","dead","menu","ability_choice","ultimate_choice","relic_choice"]:
+	if phase in ["map","combat","dead","menu","victory","ability_choice","ultimate_choice","relic_choice"]:
 		return
 	rewards.hide()
 	if room_kind=="elite" or (room_kind=="boss" and act>1):
@@ -1017,12 +1038,30 @@ func choose_ultimate(choice: String) -> void:
 	refresh_ultimate_button()
 	advance_map()
 
+func enter_world() -> void:
+	var definition := Worlds.world(act)
+	loot.act = act
+	dungeon.generate(act,run_seed)
+	room.load_biome(definition.presentation)
+	world_changed.emit(definition)
+
 func advance_map() -> void:
+	if completed:
+		return
 	rewards.hide()
 	if room_kind=="boss":
+		if act==Worlds.ACTS.size():
+			completed = true
+			active = false
+			phase = "victory"
+			final_stats = {"act":act,"encounters":wave,"hp":hp,"gold":gold}
+			status.text = "VICTORY — The Abyssal King has fallen!\nAct %d • %d encounters cleared" % [act,wave]
+			clear_rewards()
+			add_choice("New Run",start_run)
+			add_choice("Main Menu",show_start_screen)
+			return
 		act += 1
-		room.call("load_biome",&"cave" if act%2==1 else &"crypt")
-		dungeon.generate(act,randi())
+		enter_world()
 	show_map()
 
 func ability_multiplier(i: int) -> float:
@@ -1366,8 +1405,7 @@ func configure_boss_attack(f: Dictionary, first: bool) -> void:
 	# Alternation keeps both starting counters viable without requiring new skills.
 	var magic: bool = int(f.attack_index)%2==1
 	f.magic = magic
-	var spider: bool = f.name=="Broodmother"
-	f.attack_name = ("Venom Eruption" if spider else "Soul Drain") if magic else ("Crushing Mandibles" if spider else "King's Judgment")
+	f.attack_name = Worlds.ACTS[act-1].attacks[int(magic)]
 	f.damage_fraction = .44 if magic else .52
 	f.windup = BOSS_FINAL_WINDUP if f.enraged else BOSS_WINDUP
 	# Each attack family repeats no sooner than 9 seconds, even in enrage.

@@ -21,17 +21,30 @@ var rng := RandomNumberGenerator.new()
 
 func generate(act_number: int, run_seed: int) -> void:
 	act = act_number
-	rng.seed = run_seed
+	rng.seed = hash([run_seed,act])
 	nodes.clear()
 	visited.clear()
 	current_id = -1
 	var rows: Array = []
-	var mirror := rng.randf()<.5
+	# Mirror linked groups together to preserve the price of reaching a
+	# shop before an elite or choosing recovery over the final elite.
+	var routes := ROUTES.duplicate(true)
+	for group in [[2,3,4,5,6],[7,8]]:
+		if rng.randf()<.5:
+			for row in group:
+				routes[row].reverse()
+	# Occasionally move a mystery event off the central path.
+	if rng.randf()<.5:
+		var side := 0 if routes[7][0]=="combat" else 2
+		routes[7][side] = "event"
+		routes[7][1] = "combat"
+	if rng.randf()<.25:
+		routes[2].reverse()
 	for row in range(ROWS):
 		var ids: Array[int] = []
 		var width := 1 if row == ROWS-1 else 3
 		for lane in range(width):
-			var kind: String = ROUTES[row][width-1-lane if mirror else lane]
+			var kind: String = routes[row][lane]
 			var id := nodes.size()
 			nodes.append({"id":id,"row":row,"lane":lane,"type":kind,"next":[]})
 			ids.append(id)
@@ -44,8 +57,14 @@ func generate(act_number: int, run_seed: int) -> void:
 			links.append(following[mini(lane,following.size()-1)])
 			if following.size()>1:
 				var adjacent := lane+(-1 if lane==2 else 1)
-				if lane==1 and (nodes[following[2]].type=="elite" or (nodes[following[0]].type!="elite" and rng.randf()<.5)):
-					adjacent = 0
+				if lane==1:
+					# Usually keep a safe side branch beside the middle lane.
+					var left: bool = nodes[following[0]].type=="elite"
+					var right: bool = nodes[following[2]].type=="elite"
+					if left==right or rng.randf()<.10:
+						adjacent = 0 if rng.randf()<.5 else 2
+					elif right:
+						adjacent = 0
 				links.append(following[adjacent])
 
 func available() -> Array:

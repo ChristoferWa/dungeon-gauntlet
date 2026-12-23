@@ -7,6 +7,7 @@ const KINDS := {"Warrior":0,"Bonecrawler":1,"Crypt Guard":2,"Grave Hexer":3,"Bon
 
 var stage: Stage
 var fighter: Dictionary
+var portrait: Texture2D
 var body: Sprite3D
 var anchor: Node3D
 var base: Vector3
@@ -18,13 +19,23 @@ var perspective := 1.0
 var shield_tween: Tween
 var blade_color := Color.WHITE
 
-func attach(kind: String, canvas: Stage, placement: Vector3) -> void:
+func attach(kind: String, canvas: Stage, placement: Vector3, art_id := "") -> void:
 	stage = canvas
 	suppress_original()
 	if kind=="Warrior":
 		stage.weapon = "sword"
 		get_parent().layered_equipment = true
-	fighter = stage.fighter(KINDS[kind],placement.x,placement.y,placement.z)
+	var texture: Texture2D
+	const CATALOG := "res://characters/biome_enemies/catalog.gd"
+	if art_id!="" and ResourceLoader.exists(CATALOG):
+		var catalog = load(CATALOG)
+		if catalog.has_method("enemy_texture"):
+			texture = catalog.enemy_texture(art_id)
+		if catalog.has_method("portrait_texture"):
+			portrait = catalog.portrait_texture(art_id)
+	var alias: String = kind if KINDS.has(kind) else Stage.Actor.BaseActor.ALIASES.get(kind,kind)
+	var index: int = 6 if texture else KINDS.get(alias,6)
+	fighter = stage.fighter(index,placement.x,placement.y,placement.z,texture,kind)
 	body = fighter.sprite
 	anchor = fighter.anchor
 	base = anchor.position

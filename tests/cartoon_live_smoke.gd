@@ -151,7 +151,9 @@ func verify() -> void:
 	await snap("boss")
 	await verify_actor(game.hero,"actor0")
 	await verify_actor(game.foes[0].node,"actor5")
-	game.room.load_biome(&"crypt")
+	game.act = 2
+	game.enter_world()
+	game.dungeon.enter(1)
 	game.next_wave()
 	await frames(4)
 	await snap("king")
@@ -161,7 +163,10 @@ func verify() -> void:
 	await frames(4)
 	await snap("crypt")
 	for foe in game.foes:
-		await verify_actor(foe.node,{"Crypt Guard":"actor2","Bonecrawler":"actor1","Grave Hexer":"actor3"}[foe.name])
+		if foe.name in ["Crypt Guard","Grave Hexer"]:
+			await verify_actor(foe.node,{"Crypt Guard":"actor2","Grave Hexer":"actor3"}[foe.name])
+		else:
+			check(foe.id=="restless_specter" and not foe.node.visible,"Unexpected crypt actor")
 	await tap(Vector2(214,243))
 	check(game.selected==1,"Tap illustrated target")
 	game.foes[1].timer = 1.0
