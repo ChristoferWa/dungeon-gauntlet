@@ -23,6 +23,7 @@ func attach(kind: String, canvas: Stage, placement: Vector3) -> void:
 	suppress_original()
 	if kind=="Warrior":
 		stage.weapon = "sword"
+		get_parent().layered_equipment = true
 	fighter = stage.fighter(KINDS[kind],placement.x,placement.y,placement.z)
 	body = fighter.sprite
 	anchor = fighter.anchor
@@ -102,6 +103,8 @@ func start_wrath() -> void:
 	active = "Wrath"
 	blade_color = stage.hero_blade.modulate
 	stage.hero_blade.modulate = Color(1.7,.77,.26)
+	for slot in ["chest","shoulders","far_shoulder","helmet","shield"]:
+		stage.pieces[slot].modulate = Color(1.28,1.,.85)
 	glow.modulate = Color("ff5400")
 	glow.show()
 
@@ -121,6 +124,8 @@ func _process(delta: float) -> void:
 func stop() -> void:
 	if active=="Wrath":
 		stage.hero_blade.modulate = blade_color
+		for slot in ["chest","shoulders","far_shoulder","helmet","shield"]:
+			stage.pieces[slot].modulate = Color.WHITE
 	active = ""
 	glow.hide()
 	spin = 0.

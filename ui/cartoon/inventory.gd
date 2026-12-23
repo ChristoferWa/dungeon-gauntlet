@@ -7,13 +7,7 @@ signal item_action(action:String,item:Dictionary)
 var cells := []
 
 static func icon(item:Dictionary) -> String:
-	if item.get("id","")=="flamefang":
-		return "damage"
-	if item.get("legendary","") in ["bloodrage","worldbreaker","storm"]:
-		return item.legendary
-	if item.slot=="weapon":
-		return str(item.get("family","Sword")).to_lower()
-	return item.slot
+	return item.icon_id if item.has("icon_id") else preload("warrior.gd").resolve(item)
 
 func display(worn:Dictionary,bag:Array,relics:Array,gold:int) -> void:
 	S.panel(self,Rect2(355,19,108,43),S.INK,S.GOLD)
@@ -21,7 +15,7 @@ func display(worn:Dictionary,bag:Array,relics:Array,gold:int) -> void:
 	S.label(self,str(gold),Rect2(392,20,65,41),20,S.GOLD)
 	var preview := preload("stage.gd").new()
 	add_child(preview)
-	preview.fighter(0,211,313,196)
+	preview.fighter(0,206,302,170)
 	preview.dress(worn)
 	for i in SLOTS.size():
 		var entry:Dictionary = worn.get(SLOTS[i],{})
@@ -61,7 +55,7 @@ func compare(item:Dictionary,old:Dictionary,effects:Dictionary) -> void:
 		if data.is_empty():
 			continue
 		S.pic(self,icon(data),Rect2(x+52,128,114,112))
-		S.label(self,data.name,Rect2(x+10,236,198,54),21)
+		S.label(self,data.name,Rect2(x+10,236,198,54),17 if data.name.length()>16 else 21)
 		S.label(self,S.TIERS[rank]+" "+data.get("family",data.slot.capitalize()),Rect2(x+6,292,206,44),16,hue)
 	S.panel(self,Rect2(17,359,446,273))
 	var stats := ["damage","health"]

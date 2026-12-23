@@ -28,6 +28,7 @@ const Forge = preload("../equipment/forge.gd")
 var blade_root: Marker3D
 var blade_tip: Marker3D
 var rarity := {}
+var layered_equipment := false
 var grip := ""
 var cape: Node3D
 var legs: Array[Node3D] = []
@@ -231,7 +232,7 @@ func equip_visual(slot: String,id: String,tier: String) -> bool:
 	for old in gear.get(slot,[]):
 		old.free()
 	gear[slot] = []
-	if id=="":
+	if id=="" or layered_equipment:
 		return true
 	for joint in sockets[slot]:
 		var m := Sculpt.new(paint)

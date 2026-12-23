@@ -21,6 +21,9 @@ grep -q 'Live cartoon smoke passed' "$tmp/live.log"
 timeout 60 "$editor" --headless --fixed-fps 30 --path . --script tests/progression.gd 2>&1 | tee "$tmp/progression.log"
 ! grep -q "ERROR:" "$tmp/progression.log" || exit 1
 grep -q "Progression checks failed = false" "$tmp/progression.log"
+timeout 60 "$editor" --headless --fixed-fps 30 --path . --script tests/armory.gd 2>&1 | tee "$tmp/armory.log"
+! grep -q "ERROR:" "$tmp/armory.log" || exit 1
+grep -q "Armory checks failed = false" "$tmp/armory.log"
 "$editor" --headless --path . --export-release Web build/web/index.html
 test -s build/web/index.html
 test -s build/web/index.wasm

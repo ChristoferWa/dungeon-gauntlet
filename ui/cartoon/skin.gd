@@ -17,6 +17,8 @@ const FACES := [Rect2(0,0,580,570),Rect2(665,0,589,570),Rect2(0,585,627,669),Rec
 static var cache := {}
 
 static func art(id:String) -> Texture2D:
+	if preload("res://equipment/designs.gd").catalog().has(id):
+		return preload("warrior.gd").icon(id)
 	if cache.has(id):
 		return cache[id]
 	var t := AtlasTexture.new()

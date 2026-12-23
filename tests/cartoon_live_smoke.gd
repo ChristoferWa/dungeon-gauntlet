@@ -42,7 +42,7 @@ func verify_actor(actor: Node3D, art: String) -> void:
 		check(not instance.is_visible_in_tree() and instance.layers==0,"Legacy geometry enabled")
 	var visual := actor.get_node("CartoonLayer")
 	var sprite: Sprite3D = visual.body
-	check(sprite.texture==(preload("res://ui/cartoon/warrior.gd").texture("base",-1) if art=="actor0" else Art.art(art)) and sprite.is_visible_in_tree(),"Wrong or hidden "+art)
+	check(sprite.texture==(preload("res://ui/cartoon/warrior.gd").tile(74) if art=="actor0" else Art.art(art)) and sprite.is_visible_in_tree(),"Wrong or hidden "+art)
 	check(sprite.get_viewport()==game.cartoon_canvas.world and game.cartoon_canvas.is_visible_in_tree(),"Disconnected stage")
 	if not rendered:
 		return

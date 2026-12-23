@@ -1,4 +1,5 @@
 extends RefCounted
+const Designs = preload("res://equipment/designs.gd")
 
 const NAMES := ["Common","Uncommon","Rare","Epic","Legendary"]
 const COLORS := ["#aaaaaa","#4bd05a","#509dff","#bc72ef","#ff9c36"]
@@ -88,6 +89,7 @@ func item(base: Dictionary, source: String, chapter: int) -> Dictionary:
 	var result := base.duplicate(true)
 	var tier := rarity(source,chapter)
 	result.rarity = tier
+	var design_roll := hash(rng.state)
 	var scale_factor := float(MULTIPLIERS[tier])
 	result.damage = roundi(float(base.damage)*scale_factor*rng.randf_range(.85,1.15))
 	result.health = roundi(float(base.health)*scale_factor*rng.randf_range(.85,1.15))
@@ -100,7 +102,6 @@ func item(base: Dictionary, source: String, chapter: int) -> Dictionary:
 		var family_index: int = FAMILIES.find(result.family)
 		var models: Array = [["dawn","eclipse","flamefang"],["cleaver","deathbringer","worldbreaker"],["spear","glaive","eye_of_the_storm"]][family_index]
 		result.id = models[rng.randi_range(0,models.size()-1)]
-		result.name = str(result.id).replace("_"," ").capitalize()
 		result.speed = [0.9,1.02,.96][family_index]
 		result.damage = [1,1,2,3,3][tier]+[0,2,1][family_index]
 		var pool: Array = AFFIXES.duplicate()
@@ -111,27 +112,23 @@ func item(base: Dictionary, source: String, chapter: int) -> Dictionary:
 		if result.slot=="weapon":
 			match result.family:
 				"Sword":
-					result.name = "Bloodrage"
 					result.id = "bloodrage"
 					result.legendary = "bloodrage"
 					result.affixes["Wrath"] = 12
 				"Axe":
-					result.name = "Worldbreaker"
 					result.id = "worldbreaker"
 					result.legendary = "worldbreaker"
 					result.affixes["Whirlwind"] = 12
 				"Polearm":
-					result.name = "Eye of the Storm"
 					result.id = "eye_of_the_storm"
 					result.legendary = "storm"
 					result.affixes["Whirlwind"] = 12
 		elif result.slot=="helmet":
-			result.name = "Spellbreaker's Crown"
 			result.legendary = "spellbreaker"
 		elif result.slot=="shoulders":
-			result.name = "Pauldrons of Endless Rage"
 			result.legendary = "endless_rage"
 		else:
 			result.legendary = {"chest":"bulwark","shield":"riposte","cape":"tempo"}[result.slot]
-			result.name = {"chest":"Last Stand","shield":"Reprisal","cape":"Quickstep"}[result.slot]
+	# Reuse state without consuming another roll or coupling design to stat values.
+	Designs.assign_design(result,design_roll)
 	return result
