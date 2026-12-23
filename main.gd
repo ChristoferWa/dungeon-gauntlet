@@ -178,7 +178,7 @@ func character(skeleton: bool, boss: bool, kind: String = "Skeleton") -> Node3D:
 		n.scale = Vector3(0.84,1.14,0.87)
 	elif kind not in ["Flesh Hound","Broodmother"]:
 		n.scale = n.scale * Vector3(0.88,1.10,0.88)
-	if kind not in ["Flesh Hound","Broodmother","Bone King"] or not skeleton:
+	if kind not in ["Flesh Hound","Broodmother"] or not skeleton:
 		var visual := CartoonLayer.new()
 		n.add_child(visual)
 		visual.name = "CartoonLayer"
@@ -196,76 +196,32 @@ func build_ui() -> void:
 	cartoon_hud = CartoonHud.new()
 	root.add_child(cartoon_hud)
 	cartoon_hud.size = Vector2(480,800)
-	cartoon_hud.loadout.hide()
 	cartoon_hud.command.connect(cartoon_command)
-	var top = VBoxContainer.new()
-	root.add_child(top)
-	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	top.offset_left = 12
-	top.offset_right = -12
-	top.offset_top = 117
 	hud = Label.new()
-	hud.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hud.add_theme_font_size_override("font_size",22)
-	top.add_child(hud)
+	root.add_child(hud)
 	hud.hide()
-	status = Label.new()
-	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	status.add_theme_font_size_override("font_size",17)
-	top.add_child(status)
-	cast_warning = Label.new()
-	cast_warning.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	cast_warning.add_theme_color_override("font_color",Color("#ff956b"))
-	top.add_child(cast_warning)
+	status = CartoonSkin.label(root,"",Rect2(12,115,456,30),16)
+	cast_warning = CartoonSkin.label(root,"",Rect2(12,145,456,50),20,Color("#ff956b"))
 	cast_progress = ProgressBar.new()
+	root.add_child(cast_progress)
+	cast_progress.position = Vector2(100,195)
+	cast_progress.size = Vector2(280,10)
 	cast_progress.max_value = 1.0
 	cast_progress.show_percentage = false
-	cast_progress.custom_minimum_size.y = 12
-	var cast_fill = StyleBoxFlat.new()
-	cast_fill.bg_color = Color("#f57539")
-	cast_progress.add_theme_stylebox_override("fill",cast_fill)
-	top.add_child(cast_progress)
 	cast_warning.hide()
 	cast_progress.hide()
-	var bottom = VBoxContainer.new()
-	root.add_child(bottom)
-	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom.offset_top = -212
-	bottom.offset_left = 10
-	bottom.offset_right = -10
-	bottom.offset_bottom = -8
-	targets = HBoxContainer.new()
-	bottom.add_child(targets)
 	health = ProgressBar.new()
-	health.custom_minimum_size.y = 25
-	var track = StyleBoxFlat.new()
-	track.bg_color = Color("#17111c")
-	track.border_color = Color("#b79861")
-	track.set_border_width_all(1)
-	track.set_corner_radius_all(8)
-	health.add_theme_stylebox_override("background",track)
-	var life_fill = StyleBoxFlat.new()
-	life_fill.bg_color = Color("#a83743")
-	life_fill.set_corner_radius_all(7)
-	health.add_theme_stylebox_override("fill",life_fill)
-	bottom.add_child(health)
+	root.add_child(health)
 	health.hide()
 	gear_label = Label.new()
-	gear_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	gear_label.add_theme_font_size_override("font_size",12)
-	bottom.add_child(gear_label)
-	var row = HBoxContainer.new()
-	row.add_theme_constant_override("separation",4)
-	bottom.add_child(row)
-	for i in range(6):
-		var b = VisualAbility.new()
-		b.custom_minimum_size = Vector2(68,68)
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(b)
-		b.size = Vector2(68,68)
-		b.configure(ABILITY_NAMES[i].to_lower(),false,i==4)
-		b.pressed.connect(use_ability.bind(i))
-		buttons.append(b)
+	root.add_child(gear_label)
+	gear_label.hide()
+	targets = HBoxContainer.new()
+	root.add_child(targets)
+	targets.position = Vector2(12,530)
+	targets.size = Vector2(456,65)
+	targets.alignment = BoxContainer.ALIGNMENT_CENTER
+	targets.add_theme_constant_override("separation",8)
 	rewards = VBoxContainer.new()
 	root.add_child(rewards)
 	rewards.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -273,6 +229,17 @@ func build_ui() -> void:
 	rewards.offset_right = 220
 	rewards.offset_top = -180
 	rewards.hide()
+	rebuild_cartoon_loadout()
+
+func rebuild_cartoon_loadout() -> void:
+	var entries: Array = []
+	for i in range(6):
+		if unlocked.has(i):
+			entries.append({"id":ability_key(i),"ultimate":i==4})
+	cartoon_hud.loadout.set_loadout(entries,90 if entries.size()<=4 else 66)
+
+func ability_key(i: int) -> String:
+	return "whirlwind" if i==4 and ultimate=="Whirlwind" else ABILITY_NAMES[i].to_lower()
 
 func start_run() -> void:
 	if is_instance_valid(start_layer):
@@ -548,14 +515,19 @@ func _process(delta: float) -> void:
 	health.value = hp
 	for i in range(target_buttons.size()):
 		var f = foes[i]
-		target_buttons[i].text = ("%s\n%s %d HP" % [f.name,"▶" if i==selected else "",int(f.hp)])
+		target_buttons[i].get_parent().visible = f.hp>0 and active
+		target_buttons[i].text = "%s\n%d HP" % [f.name,int(f.hp)]
+		target_buttons[i].modulate = Color.WHITE if i==selected else Color(.77,.77,.88)
 		target_buttons[i].disabled = f.hp<=0 or not active
 	for i in range(6):
+		var key := ability_key(i)
+		if not cartoon_hud.loadout.slots.has(key):
+			continue
 		var cd_index: int = 4 if i==5 else i
 		var left: float = wrath_cooldown if i==4 else cooldowns[cd_index]
-		buttons[i].visible = unlocked.has(i)
 		var unavailable: bool = not active or left>0 or (i==4 and (rage<100 or wrath_left>0 or whirlwind_hits>0))
-		buttons[i].call("update_state",left,ABILITY_CD[i]*(1.0 if i==4 else 1.0-cooldown_bonus/100.0),rage/100.0,unavailable)
+		cartoon_hud.loadout.slots[key].update_state(left,ABILITY_CD[i]*(1.0 if i==4 else 1.0-cooldown_bonus/100.0),rage/100.0,unavailable)
+	cartoon_hud.loadout.visible = active
 	update_camera_impact(delta)
 
 func clear_rewards() -> void:
@@ -1143,6 +1115,7 @@ func learn_ability(i: int) -> void:
 	if phase!="ability_choice" or unlocked.has(i):
 		return
 	unlocked.append(i)
+	rebuild_cartoon_loadout()
 	after_skill_reward()
 
 func after_skill_reward() -> void:
@@ -1200,8 +1173,7 @@ func legendary_description(id: String) -> String:
 	return ""
 
 func refresh_ultimate_button() -> void:
-	var label := "Whirlwind" if ultimate=="Whirlwind" else "Wrath"
-	buttons[4].call("configure",label.to_lower(),false,true)
+	rebuild_cartoon_loadout()
 
 func whirlwind_pulse() -> void:
 	VFX.burst(self,hero.position,Color("#9adfff"),2.4,16)
@@ -1525,6 +1497,10 @@ func on_visual_boon_selected(id: String) -> void:
 			return
 
 func cartoon_command(action: String) -> void:
+	for i in range(6):
+		if action==ability_key(i):
+			use_ability(i)
+			return
 	if action=="inventory":
 		open_inventory()
 	elif action=="pause" and phase=="combat" and active and not is_instance_valid(pause_layer):
