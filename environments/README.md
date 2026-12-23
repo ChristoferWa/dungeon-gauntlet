@@ -1,6 +1,6 @@
 # Dungeon environments
 
-Run `godot environments/demo.tscn` from the project root. Left continues in the same room style. Right simulates a boss exit and switches between the cave and the Forgotten Crypt. Tap the chest to reveal the routes again. The demo uses the existing Warrior and has no combat or reward logic.
+Run `godot environments/showcase.tscn` to select Left, Fork, Right or Biome. For the plain demo run `godot environments/demo.tscn` from the project root. Left continues in the same room style. Right simulates a boss exit and switches between the cave and the Forgotten Crypt. Tap the chest to reveal the routes again. The demo uses the existing Warrior and has no combat or reward logic.
 
 ## Lead integration
 
@@ -23,7 +23,7 @@ The example keeps the crypt after the first boss. The caller can map either rout
 
 - `load_biome(id) -> bool` accepts &"cave" or &"crypt", clears prompts and resets the chest. Invalid or busy requests return false. The default is cave. `biome_loaded(id)` fires on every room setup, including initial ready and the covered part of travel.
 - `hero_spawn() -> Vector3` and `enemy_spawns(count) -> Array[Vector3]` return local floor positions for the current game's zero to three enemies.
-- `show_paths()` presents two 96×96 controls. `path_selected(side)` emits once per selection with -1 for left or +1 for right.
+- `show_paths(single_side: int = 0)` presents a fork by default. Pass -1 or +1 for a single left or right route. The single route uses a dedicated painting, mirrored for left travel. Each control is 96×96. `path_selected(side)` emits once per selection with -1 for left or +1 for right.
 - `transition_to(hero, side, destination = &"") -> bool` starts travel, retaining the current biome by default. Returns false on invalid or overlapping requests. Listen for `transition_started(side)` and `encounter_ready()`. A changed destination uses a violet fade and slower reveal.
 - `show_chest()` offers one chest per room. Tap it or call `open_chest()`. Signals `chest_opening()` and `chest_opened()` bracket the animation. Wait for completion before showing paths.
 
@@ -31,7 +31,7 @@ The example keeps the crypt after the first boss. The caller can map either rout
 
 Original AI-generated cave and crypt paintings created for this project with OpenAI image generation. No third-party art packs, fonts or attribution requirements were introduced. The Warrior comes from the repository. Chest, arrows, shadows and effects use Godot primitives and procedural gradients.
 
-The paintings are static 1024×1536 camera-aligned backdrops behind real 3D actors. The staging assumes the project's 480×800 portrait stretch and fixed viewing angle. No free camera or floor physics. Two shadowless directional lights, one local chest light, 42 ambient CPU particles and 32 burst particles. Screenshots are excluded from Godot import via .gdignore.
+The 1024×1536 paintings sit behind 3D actors, a drifting noise fog sheet and two layers of independently moving painted cutouts. The single-route painting loads on demand. A short crossfade hides layout changes. The new cave, passage, sanctum, bank and shrine artwork was generated for this project with OpenAI image generation. The staging assumes the project's 480×800 portrait stretch and fixed viewing angle. No free camera or floor physics. Two shadowless directional lights, one local chest light, 42 ambient CPU particles and 32 burst particles. Screenshots are excluded from Godot import via .gdignore.
 
 ## Verification
 

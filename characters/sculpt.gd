@@ -2,6 +2,10 @@ extends RefCounted
 ## One triangle surface per moving part. Ring rows are [height, x radius,
 ## z radius, optional x shift, optional z shift].
 var tool := SurfaceTool.new()
+var smooth := false
+var metal := 0.0
+var drape := false
+var sleeve := false
 var paint: ShaderMaterial
 static var grain: ImageTexture
 
@@ -38,12 +42,25 @@ func face(a: Vector3,b: Vector3,c: Vector3,tint: Color) -> void:
 	for p: Vector3 in [a,b,c]:
 		tool.set_color(tint)
 		tool.set_uv(Vector2(p.x+p.z*.61,p.y+p.z*.36))
-		tool.set_smooth_group(-1)
+		tool.set_uv2(Vector2(metal,0))
+		tool.set_smooth_group(0 if smooth else -1)
+		if sleeve:
+			var weight := smoothstep(.286,.416,-p.y)
+			tool.set_bones(PackedInt32Array([0,1,0,0]))
+			tool.set_weights(PackedFloat32Array([1.0-weight,weight,0,0]))
+		elif drape:
+			var segment := clampf(-p.y/.48,0,2.999)
+			var joint := int(segment)
+			tool.set_bones(PackedInt32Array([joint,joint+1,0,0]))
+			tool.set_weights(PackedFloat32Array([1.0-segment+joint,segment-joint,0,0]))
 		tool.add_vertex(p)
 
 func loft(hex: String, origin: Vector3, rows: Array, sides := 8, basis := Basis.IDENTITY) -> void:
 	var prev: Array[Vector3] = []
 	var color := Color(hex)
+	metal = 1.0 if hex in ["d6a354","ffb94e","c7d7f0","b99ddd","ad82ef","b299c7","ebad47"] else .0
+	if hex in ["395377","464055","493569","985647","476495","283850","6684a3","835336"]:
+		metal = .72
 	for row in rows:
 		var ring: Array[Vector3] = []
 		var center := Vector3(row[3] if row.size()>3 else 0,row[0],row[4] if row.size()>4 else 0)
@@ -52,12 +69,15 @@ func loft(hex: String, origin: Vector3, rows: Array, sides := 8, basis := Basis.
 			ring.append(origin + basis*(center+Vector3(sin(a)*row[1],0,cos(a)*row[2])))
 		for i in sides:
 			var j := (i+1)%sides
+			smooth = false
 			if prev.is_empty():
 				face(origin+basis*center,ring[i],ring[j],color.darkened(.3))
 			else:
-				var shade := color.darkened(.055*(i%3))
+				smooth = sides>4
+				var shade := color
 				face(prev[i],ring[i],ring[j],shade)
 				face(prev[i],ring[j],prev[j],shade)
+			smooth = false
 			if row == rows.back():
 				face(origin+basis*center,ring[j],ring[i],color.lightened(.14))
 		prev = ring

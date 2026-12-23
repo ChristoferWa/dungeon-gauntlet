@@ -21,6 +21,19 @@ func _run() -> void:
 	await process_frame
 	await _capture("cave")
 	for side in [1,-1]:
+		var fork = room.backdrop.texture
+		room.show_paths(side)
+		assert(room.backdrop.texture != fork)
+		assert(room.backdrop.flip_h == (side<0))
+		assert(room.paths.get_child(0).visible == (side<0))
+		assert(room.paths.get_child(1).visible == (side>0))
+		_tap(Vector2(240 - side * 124,158))
+		assert(not room.busy)
+		room.show_paths()
+		assert(room.backdrop.texture == fork and not room.backdrop.flip_h)
+		assert(room.paths.get_child(0).visible and room.paths.get_child(1).visible)
+		room.show_paths(side)
+		await create_timer(.48).timeout
 		_tap(Vector2(240 + side * 124,158))
 		assert(room.busy)
 		assert(not room.transition_to(demo.hero,side))

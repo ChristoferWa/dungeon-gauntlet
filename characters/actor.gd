@@ -3,6 +3,14 @@ extends Node3D
 signal contact
 signal death_finished
 
+const Sleeve = preload("sleeve.gd")
+var sleeves: Array[Sleeve] = []
+const Plate = preload("plate.gd")
+const Mantle = preload("mantle.gd")
+var cloth: Mantle
+var knees: Array[Node3D] = []
+var pace := 0.0
+var span := .524
 const Sculpt = preload("sculpt.gd")
 const Gear = preload("../equipment/armory.gd")
 const Beast = preload("beasts.gd")
@@ -53,13 +61,16 @@ func setup(id: String) -> void:
 	scale = Vector3.ONE * (1.55 if boss else 1.0)
 	rotation.y = PI if hero else 0.0
 	height = .73 if beast else (1.05 if kind=="Bonecrawler" else 1.22)
+	if hero:
+		height = 1.34
+		span = .381
+	elif kind=="Crypt Guard":
+		span = .418
 	rig = pivot(self,O)
 	body = pivot(rig,Vector3.UP*height)
 	var torso := Sculpt.new(paint)
 	if hero:
-		torso.loft("332339",O,[[-.64,.35,.21],[-.26,.284,.221],[.17,.435,.242]])
-		torso.loft("865034",O,[[-.47,.36,.25],[-.341,.34,.254]])
-		torso.gem(Gear.GOLD,Vector3(0,-.404,.26),.125,.114,.05)
+		Plate.foundation(torso)
 	else:
 		Beast.torso(torso,kind)
 	torso.finish(body)
@@ -69,7 +80,7 @@ func setup(id: String) -> void:
 		head = pivot(body,Vector3(0,.247,.41) if kind=="Bonecrawler" else Vector3(0,.49,.064))
 	var face := Sculpt.new(paint)
 	if hero:
-		face.loft("262137",O,[[-.32,.17,.178],[.16,.236,.245]])
+		face.loft("262137",O,[[-.23,.104,.118],[-.12,.148,.166],[.087,.166,.171],[.171,.089,.113]],12)
 	elif beast:
 		Beast.maw(face,kind=="Broodmother")
 	else:
@@ -83,9 +94,15 @@ func setup(id: String) -> void:
 		return
 	arm = arms[0]
 	weapon = pivot(arm,Vector3(0,-.71,.12))
-	cape = pivot(body,Vector3(0,.25,-.235))
+	cape = pivot(body,Vector3(0,.25,-.218))
+	cloth = Mantle.new()
+	cape.add_child(cloth)
 	sockets = {"weapon":[weapon],"helmet":[head],"shoulders":arms,"chest":[body],
 		"shield":[pivot(arms[1],Vector3(.087,-.56,.33))],"cape":[cape]}
+	if not sleeves.is_empty():
+		weapon.reparent(sleeves[0].hinge)
+		sockets.shield[0].reparent(sleeves[1].hinge)
+	sockets.shield[0].rotation.y = .32
 	if hero:
 		for slot in Gear.ITEMS:
 			equip(slot,Gear.ITEMS[slot][0])
@@ -106,26 +123,47 @@ func setup(id: String) -> void:
 		_particles(weapon,Vector3(0,1.53,0),Color("57ffb4"),false)
 
 func _build_arm(s: int) -> void:
-	var joint := pivot(body,Vector3(.524*s,.126,0))
+	var joint := pivot(body,Vector3(span*s,.126,0))
 	arms.append(joint)
 	var m := Sculpt.new(paint)
-	var armor := hero or kind=="Crypt Guard"
-	var col := Gear.BLUE if hero else Beast.PLATE
+	if hero or kind=="Crypt Guard":
+		var sleeve := Sleeve.new()
+		sleeves.append(sleeve)
+		joint.add_child(sleeve)
+		m.sleeve = true
+		Plate.arm(m,s)
+		sleeve.bind_mesh(m.finish(joint))
+		return
+	var elbow := Vector3(.093*s,-.351,-.071)
 	var hand := Vector3(0,-.736,.12)
-	m.link(col if armor else Beast.BONE,O,Vector3(0,-.42,0),.147 if armor else .072,.073)
-	m.link(col if armor else Beast.BONE,Vector3(0,-.379,0),hand,.178 if armor else .086,.105)
-	m.loft("342438" if armor else Beast.BONE,hand,[[-.117,.106,.08],[0,.145,.14],[.119,.095,.09]])
-	if armor:
-		m.loft(Gear.GOLD if hero else "aa7252",O,[[-.45,.181,.18],[-.385,.186,.184]])
-	else:
-		for i in range(-1,2):
-			m.link(Beast.BONE,hand+Vector3(i*.079,0,.035),hand+Vector3(i*.094,-.25,.184),.048)
+	m.link(Beast.BONE,O,elbow,.061,.041)
+	m.gem(Beast.BONE,elbow,.073,.064,.073)
+	for k in [-1,1]:
+		m.link(Beast.BONE,elbow+Vector3(k*.029,0,0),hand+Vector3(k*.022,0,0),.032,.023)
+	m.loft(Beast.BONE,hand,[[-.09,.089,.051],[0,.078,.073],[.057,.042,.044]])
+	for i in range(-2,3):
+		var knuckle := hand+Vector3(i*.047,-.173+abs(i)*.024,.068)
+		m.link(Beast.BONE,hand+Vector3(i*.032,-.062,0),knuckle,.024,.016)
+		m.link("ac895f",knuckle,knuckle+Vector3(-i*.018,-.115,.119),.02)
 	m.finish(joint)
 
 func _build_legs(s: int) -> void:
+	if hero:
+		var hip := pivot(body,Vector3(.143*s,-.43,.052*s))
+		hip.rotation.y = s*.148
+		legs.append(hip)
+		var upper := Sculpt.new(paint)
+		Plate.thigh(upper,s)
+		upper.finish(hip)
+		var knee := pivot(hip,Vector3(.039*s,-.44,.038))
+		knees.append(knee)
+		var lower := Sculpt.new(paint)
+		Plate.shin(lower,s)
+		lower.finish(knee)
+		return
 	var spider := kind=="Broodmother"
 	for i in range(4 if spider else (2 if beast else 1)):
-		var joint := pivot(body,Vector3(.24*s,0 if beast else -.48,(.49-i*(.34 if spider else .98)) if beast else 0.0))
+		var joint := pivot(body,Vector3((.24 if beast else .194)*s,0 if beast else -.48,(.49-i*(.34 if spider else .98)) if beast else 0.0))
 		legs.append(joint)
 		var m := Sculpt.new(paint)
 		var foot := Vector3(.075*s,-height-joint.position.y+.1,0)
@@ -135,21 +173,28 @@ func _build_legs(s: int) -> void:
 			m.link("251a36",knee,Vector3(knee.x*1.35,-height,knee.z*1.65),.14)
 			m.link("de6395",knee,knee+Vector3(s*.19,.28,0),.112)
 		else:
-			var col := Beast.FLESH if beast else (Gear.BLUE if hero else Beast.BONE)
 			var knee := foot*.53+Vector3(0,0,-.165 if i==1 else .126)
-			m.link(col,O,knee,.172 if hero or beast else .084,.108)
-			if kind in ["Bonecrawler","Bone King","Crypt Guard"]:
-				# Keep the femur separate so it can detach on death.
-				m.gem(Beast.BONE,knee,.116,.103,.119)
+			if beast:
+				m.loft(Beast.FLESH,O,[[knee.y,.085,.089,knee.x,knee.z],[knee.y*.81,.116,.127,knee.x,knee.z*.864],[-.084,.156,.198,0,.019],[.096,.161,.183],[.221,.084,.141]],12)
+				m.link("39192a",knee,foot,.101,.078,9)
+				m.loft("39192a",knee,[[-.082,.071,.085],[0,.113,.108],[.058,.094,.091]],9)
+				m.loft("321425",foot,[[-.093,.138,.164,0,.063],[-.029,.151,.174,0,.075],[.052,.128,.139,0,.067],[.119,.077,.081]],10)
+				for x in [-.092,0,.092]:
+					m.link("b68465",foot+Vector3(x,0,.16),foot+Vector3(x,-.088,.345),.047)
+			else:
+				m.link(Beast.BONE,Vector3(-.055*s,.041,0),knee,.054,.041)
+				m.loft(Beast.BONE,knee,[[-.05,.048,.057],[0,.077,.081],[.06,.049,.048]])
 				loose_bones.append(m.finish(joint))
 				m = Sculpt.new(paint)
-			m.link(col,knee,foot,.19 if hero else .107,.108)
-			m.loft("302134" if hero or beast else Beast.BONE,foot,[[-.1,.19,.276,0,.078],[.045,.18,.242,0,.042],[.132,.134,.138]])
-			if hero:
-				m.gem(Gear.GOLD,knee+Vector3(0,0,.12),.171,.186,.098)
-			if beast:
-				for x in [-.11,0,.11]:
-					m.link(Beast.BONE,foot+Vector3(x,0,.164),foot+Vector3(x,-.088,.45),.074)
+				for k in [-1,1]:
+					m.link(Beast.BONE,knee+Vector3(.034*k,0,0),foot+Vector3(.022*k,0,0),.032,.024)
+				if kind=="Crypt Guard":
+					m.link(Beast.PLATE,knee,foot,.113,.079,10)
+					m.gem("835336",knee+Vector3(0,0,.08),.109,.139,.058)
+				for j in range(-2,3):
+					var toe := foot+Vector3(j*.044,-.042,.131-abs(j)*.012)
+					m.link(Beast.BONE,foot,toe,.033,.026)
+					m.link("a89276",toe,toe+Vector3(j*.011,-.051,.109),.026,.009)
 		m.finish(joint)
 
 func equip(slot: String,id: String) -> bool:
@@ -166,6 +211,9 @@ func equip(slot: String,id: String) -> bool:
 		var m := Sculpt.new(paint)
 		Gear.build(m,slot,id,-1 if joint==arm else 1)
 		var piece := m.finish(joint)
+		if slot=="cape":
+			piece.skeleton = piece.get_path_to(cloth)
+			piece.skin = cloth.create_skin_from_rest_transforms()
 		gear[slot].append(piece)
 		if id=="eclipse":
 			_particles(piece,Vector3(0,.89,0),Color("63ffd8"),false)
@@ -208,26 +256,34 @@ func run() -> void:
 func _process(delta: float) -> void:
 	if not body or dying:
 		return
-	var moving := motion!="idle"
-	var sprint := motion=="run"
-	phase += delta*(13.0 if sprint else (7.5 if moving else 2.7))
+	var target := 1.0 if motion=="run" else (.56 if motion=="walk" else 0.0)
+	pace = lerpf(pace,target,1.0-exp(-15.0*delta))
+	phase += delta*(2.45+pace*10.4)
 	var wave := sin(phase)
-	body.position.y = height + (absf(wave)*(.128 if sprint else .07) if moving else wave*.029)
-	head.rotation.z = wave*.042
+	body.position.y = height + lerpf(wave*.019,-.034+.029*cos(phase*2.0),pace)
+	head.rotation.z = wave*.025
+	head.rotation.y = sin(.54*phase)*.077
 	for i in legs.size():
 		var pair := legs.size() >> 1
 		var sign_side := 1 if (i%pair+int(i>=pair))%2==0 else -1
-		legs[i].rotation.x = sign_side * wave * (.72 if sprint else .44) if moving else 0.0
-	if cape:
-		cape.rotation.x = (.44 if moving else .08)+wave*.061
+		var lift := maxf(0.0,cos(phase)*sign_side)*pace
+		legs[i].rotation.x = sign_side * wave * .564*pace-.23*lift
+		if hero:
+			knees[i].rotation.x = lift*.94+.064
+	if cloth:
+		cloth.ripple(delta,pace)
+	if not sleeves.is_empty():
+		sleeves[1].bend = -.24-.09*wave*pace
 	if action and action.is_running():
 		return
+	if not sleeves.is_empty():
+		sleeves[0].bend = -.17-.13*pace
 	body.position.z = 0
+	body.rotation.y = lerp_angle(body.rotation.y,wave*(.032+pace*.121),1.0-exp(-14*delta))
 	if not beast:
 		for i in arms.size():
-			arms[i].rotation.x = -.16+wave*(.51 if moving else .039)*(1 if i==0 else -1)
-		weapon.rotation.x = .58 if kind!="Grave Hexer" else .23
-		weapon.rotation.z = .29 if kind!="Grave Hexer" else .08
+			arms[i].rotation.x = -.16+wave*(.31*pace+.032)*(1 if i==0 else -1)
+		weapon.rotation = Vector3(.58,0,.29) if kind!="Grave Hexer" else Vector3(.23,0,.08)
 
 func _begin() -> void:
 	if action:
@@ -250,21 +306,34 @@ func _strike() -> void:
 		action.tween_property(body,"position:z",-.17,.08)
 		action.tween_property(body,"position:z",.49,.12)
 	else:
-		action.tween_property(arm,"rotation:x",-.78,.08)
+		var hinged := not sleeves.is_empty()
+		action.tween_property(arm,"rotation:x",.23 if hinged else -.78,.08)
+		if hinged:
+			action.parallel().tween_property(sleeves[0],"bend",-.93,.08)
 		action.parallel().tween_property(weapon,"rotation:x",.37,.08)
+		action.parallel().tween_property(body,"rotation:y",-.39,.08)
+		action.parallel().tween_property(body,"position:z",-.096,.08)
 		# Angle the blade inward from the weapon side. The axe needs a longer reach.
 		var extended := grip=="cleaver" or grip==""
-		var shoulder := Vector3(-.32,.126,-.23) if extended else Vector3(-.41,.126,-.49)
-		var aim := Basis(Vector3.RIGHT,1.27)*Basis(Vector3.UP,.34)*Basis(Vector3.RIGHT,PI/2)
-		action.tween_property(arm,"rotation:x",-1.27,.12)
-		action.parallel().tween_property(arm,"position",shoulder,.12)
+		var shoulder := Vector3(-.32,.126,-.155) if extended else Vector3(-.41,.126,-.419)
+		var swing := 1.68 if hinged else 1.27
+		var aim := Basis(Vector3.RIGHT,swing)*Basis(Vector3.UP,.34)*Basis(Vector3.RIGHT,PI/2)
+		action.tween_property(arm,"rotation:x",-.50 if hinged else -1.27,.12)
+		if hinged:
+			action.parallel().tween_property(sleeves[0],"bend",-1.18,.12)
+		else:
+			action.parallel().tween_property(arm,"position",shoulder,.12)
 		action.parallel().tween_property(weapon,"quaternion",aim.get_rotation_quaternion(),.12)
-		action.parallel().tween_property(body,"position:z",.115,.12)
+		action.parallel().tween_property(body,"position:z",.152 if extended else .046,.12)
+		action.parallel().tween_property(body,"rotation:y",0.0,.12)
 	action.tween_callback(contact.emit)
-	action.tween_interval(.055)
+	action.tween_property(body,"rotation:y",.186,.055)
 	action.tween_property(body,"position:z",0.0,.206)
+	action.parallel().tween_property(body,"rotation:y",0.0,.206)
 	if not beast:
-		action.parallel().tween_property(arm,"position",Vector3(-.524,.126,0),.206)
+		action.parallel().tween_property(arm,"position",Vector3(-span,.126,0),.206)
+		if not sleeves.is_empty():
+			action.parallel().tween_property(sleeves[0],"bend",-.17,.206)
 		action.parallel().tween_property(arm,"rotation:x",-.16,.206)
 		action.parallel().tween_property(weapon,"rotation",Vector3(.58,0,.29),.206)
 
@@ -273,7 +342,7 @@ func cast() -> void:
 		return
 	_begin()
 	if arm:
-		arm.position = Vector3(-.524,.126,0)
+		arm.position = Vector3(-span,.126,0)
 	var focus := head if beast else arm
 	action.tween_property(focus,"rotation:x",-1.08 if not beast else -.36,.32)
 	if kind=="Grave Hexer":
@@ -314,14 +383,18 @@ func die() -> void:
 		t.parallel().tween_property(body,"position:y",height+.39,.48)
 		t.tween_callback(_spell)
 		t.tween_property(body,"rotation:z",.24,.39)
-	t.tween_property(body,"position:z",-.29,.17)
+	t.tween_property(body,"position:z",-.29,.17).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	t.parallel().tween_property(head,"rotation:x",-.43,.17)
+	for limb in arms:
+		t.parallel().tween_property(limb,"rotation:z",-.41 if limb==arm else .41,.17)
 	t.parallel().tween_property(body,"rotation:x",-.31,.17)
 	if kind in ["Bonecrawler","Crypt Guard","Bone King"]:
 		t.tween_callback(_scatter)
 		t.tween_interval(.72)
 	else:
-		t.tween_property(body,"rotation:z",1.56,.54 if boss else .33)
-		t.parallel().tween_property(body,"position:y",.23,.54 if boss else .33)
+		t.tween_property(body,"rotation:z",1.56,.54 if boss else .33).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		t.parallel().tween_property(body,"position:y",.23,.54 if boss else .33).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		t.tween_property(body,"rotation:z",1.39,.14).set_trans(Tween.TRANS_SINE)
 	t.tween_callback(_ashes)
 	t.tween_method(_fade,0.0,1.1,.94 if boss else .69)
 	t.tween_callback(hide)
