@@ -1,5 +1,7 @@
 # Character art and gear
 
+[Paths & Power equipment, trials, effects and review gallery](../ui/visuals/README.md)
+
 [Visual overhaul comparisons and measurements](VISUALS.md)
 
 [Concept sheet](review/concepts.png) · [Knight](review/knight.png) · [Cleaver](review/gear1.png) · [Rune set](review/gear2.png) · [Contact](review/contact.png) · [Bone collapse](review/bones.png) · [Casting](review/casting.png)
@@ -37,14 +39,14 @@ All model names also work directly, including [Flesh Hound](review/flesh_hound.p
 
 | Slot | Item IDs in preview order |
 | --- | --- |
-| weapon | dawn, cleaver, eclipse |
+| weapon | dawn, cleaver, eclipse, flamefang, bloodrage, worldbreaker, deathbringer, spear, eye_of_the_storm, glaive |
 | helmet | crest, barbute, horns |
 | shoulders | mantle, spikes, wings |
 | chest | cuirass, obsidian |
 | shield | kite, ward |
 | cape | crimson, violet |
 
-The last items in each row form the violet rune set with pulsing accents and weapon motes. Gameplay decides rarity, ownership and stats. No item data is persisted.
+Eclipse and the last armor items in each row form the violet rune set with pulsing accents and weapon motes. Gameplay decides rarity, ownership and stats. No item data is persisted.
 
 ## Art and performance
 

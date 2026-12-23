@@ -24,6 +24,10 @@ var body: Node3D
 var head: Node3D
 var arm: Node3D
 var weapon: Node3D
+const Forge = preload("../equipment/forge.gd")
+var blade_root: Marker3D
+var blade_tip: Marker3D
+var rarity := {}
 var grip := ""
 var cape: Node3D
 var legs: Array[Node3D] = []
@@ -85,6 +89,8 @@ func setup(id: String) -> void:
 		Beast.maw(face,kind=="Broodmother")
 	else:
 		Beast.skull(face,kind)
+	if not hero:
+		Beast.regalia(face,kind)
 	face.finish(head)
 	for side in [-1,1]:
 		if not beast:
@@ -94,6 +100,12 @@ func setup(id: String) -> void:
 		return
 	arm = arms[0]
 	weapon = pivot(arm,Vector3(0,-.71,.12))
+	blade_root = Marker3D.new()
+	blade_tip = Marker3D.new()
+	blade_root.name = "BladeRoot"
+	blade_tip.name = "BladeTip"
+	weapon.add_child(blade_root)
+	weapon.add_child(blade_tip)
 	cape = pivot(body,Vector3(0,.25,-.218))
 	cloth = Mantle.new()
 	cape.add_child(cloth)
@@ -140,6 +152,10 @@ func _build_arm(s: int) -> void:
 	m.gem(Beast.BONE,elbow,.073,.064,.073)
 	for k in [-1,1]:
 		m.link(Beast.BONE,elbow+Vector3(k*.029,0,0),hand+Vector3(k*.022,0,0),.032,.023)
+	if kind=="Bonecrawler":
+		m.loft("464055",hand,[[.039,.094,.102],[.073,.107,.116],[.149,.099,.098,0,-.059],[.168,.082,.084,0,-.071]],12)
+		for j in [-1,0,1]:
+			m.gem("835336",hand+Vector3(j*.063,.091,.092-.018*abs(j)),.017,.02,.021)
 	m.loft(Beast.BONE,hand,[[-.09,.089,.051],[0,.078,.073],[.057,.042,.044]])
 	for i in range(-2,3):
 		var knuckle := hand+Vector3(i*.047,-.173+abs(i)*.024,.068)
@@ -170,6 +186,8 @@ func _build_legs(s: int) -> void:
 		if spider:
 			var knee := Vector3(s*(.78+sin(i)*.25),.61,(1.5-i)*.37)
 			m.link("5c3161",O,knee,.14,.109)
+			m.loft("251a36",knee,[[-.139,.089,.091],[-.032,.162,.135],[.086,.103,.122],[.157,.056,.063]],9)
+			m.link("ac926c",knee,knee+Vector3(.28*s,.023,.174),.071)
 			m.link("251a36",knee,Vector3(knee.x*1.35,-height,knee.z*1.65),.14)
 			m.link("de6395",knee,knee+Vector3(s*.19,.28,0),.112)
 		else:
@@ -198,10 +216,18 @@ func _build_legs(s: int) -> void:
 		m.finish(joint)
 
 func equip(slot: String,id: String) -> bool:
-	if dying or not sockets.has(slot) or (id!="" and id not in Gear.ITEMS[slot]):
+	return equip_visual(slot,id,"epic" if id=="eclipse" else "common")
+
+func equip_visual(slot: String,id: String,tier: String) -> bool:
+	var rank := Forge.TIERS.find(tier)
+	if rank<0 or dying or not sockets.has(slot) or (id!="" and id not in Gear.ITEMS[slot]):
 		return false
+	rarity[slot] = tier
 	if slot=="weapon":
 		grip = id
+		var edge := Forge.edge(id)
+		blade_root.position = edge[0] if id!="" else Vector3.ZERO
+		blade_tip.position = edge[1] if id!="" else Vector3.ZERO
 	for old in gear.get(slot,[]):
 		old.free()
 	gear[slot] = []
@@ -209,14 +235,15 @@ func equip(slot: String,id: String) -> bool:
 		return true
 	for joint in sockets[slot]:
 		var m := Sculpt.new(paint)
-		Gear.build(m,slot,id,-1 if joint==arm else 1)
+		Gear.build(m,slot,id,-1 if joint==arm else 1,rank)
 		var piece := m.finish(joint)
 		if slot=="cape":
 			piece.skeleton = piece.get_path_to(cloth)
 			piece.skin = cloth.create_skin_from_rest_transforms()
 		gear[slot].append(piece)
-		if id=="eclipse":
-			_particles(piece,Vector3(0,.89,0),Color("63ffd8"),false)
+		if rank>=3:
+			var focus := blade_root.position.lerp(blade_tip.position,.59) if slot=="weapon" else Vector3.ZERO
+			_particles(piece,focus,Color(Forge.COLORS[rank]),false)
 	return true
 
 func _particles(parent: Node3D,p: Vector3,color: Color,burst: bool) -> CPUParticles3D:
@@ -314,7 +341,7 @@ func _strike() -> void:
 		action.parallel().tween_property(body,"rotation:y",-.39,.08)
 		action.parallel().tween_property(body,"position:z",-.096,.08)
 		# Angle the blade inward from the weapon side. The axe needs a longer reach.
-		var extended := grip=="cleaver" or grip==""
+		var extended := Forge.family(grip)=="axe" or grip==""
 		var shoulder := Vector3(-.32,.126,-.155) if extended else Vector3(-.41,.126,-.419)
 		var swing := 1.68 if hinged else 1.27
 		var aim := Basis(Vector3.RIGHT,swing)*Basis(Vector3.UP,.34)*Basis(Vector3.RIGHT,PI/2)

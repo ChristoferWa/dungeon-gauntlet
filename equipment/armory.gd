@@ -1,7 +1,7 @@
 extends RefCounted
 
 const ITEMS := {
-	"weapon":["dawn","cleaver","eclipse"],
+	"weapon":preload("forge.gd").IDS,
 	"helmet":["crest","barbute","horns"],
 	"shoulders":["mantle","spikes","wings"],
 	"chest":["cuirass","obsidian"],
@@ -16,39 +16,22 @@ const RUST := "985647"
 const SILVER := "c7d7f0"
 const O := Vector3.ZERO
 
-static func build(m,slot: String,id: String,s := 1) -> void:
+static func build(m,slot: String,id: String,s := 1,tier := 0) -> void:
 	var magic := id in ["eclipse","horns","wings","obsidian","ward","violet"]
 	var metal := "493569" if magic else BLUE
 	var trim := "b99ddd" if magic else GOLD
+	if tier>0:
+		trim = preload("forge.gd").COLORS[tier] + ("60" if tier>=3 else "ff")
 	match slot:
 		"weapon":
-			m.link("573039",Vector3(0,-.32,0),Vector3(0,.35,0),.056,.056)
-			m.gem(trim,Vector3(0,-.32,0),.095,.13,.09)
-			if id == "cleaver":
-				m.link(RUST,O,Vector3(0,1.22,0),.06,.08)
-				for k in [-1,1]:
-					m.loft(RUST,O,[[.52,.01,.01,k*.41],[.76,.18,.07,k*.26],[1,.25,.085,k*.21],[1.27,.01,.01,k*.39]],6)
-					m.loft(SILVER,O,[[.52,.01,.01,k*.41],[.85,.055,.05,k*.435],[1,.05,.05,k*.45],[1.27,.01,.01,k*.39]],4)
-				m.gem(GOLD,Vector3(0,.94,0),.17,.23,.15)
-			else:
-				for k in [-1,1]:
-					m.link(trim,Vector3(0,.21,0),Vector3(.34*k,.32,0),.09,.025)
-				m.loft(metal if magic else SILVER,O,[[.22,.077,.044],[.33,.16 if magic else .114,.057],[.5,.117 if magic else .089,.051],[1.181,.081,.037],[1.46,.001,.002]],8)
-				for side in [-1,1]:
-					m.loft("6684a3",O,[[.28,.032,.006,0,.055*side],[.446,.022,.006,0,.054*side],[1.15,.009,.005,0,.04*side],[1.32,.002,.002,0,.02*side]],4)
-				m.gem(trim,Vector3(0,.24,0),.15,.18,.1)
-				for k in [-1,1]:
-					m.gem(RUNE,Vector3(0,.25,.1*k),.06,.095,.028)
-					if magic:
-						for j in 4:
-							var center := Vector3(0,.49+j*.165,.066*k)
-							m.link(RUNE,center+Vector3(-.052,-.057,0),center+Vector3(.052,.057,0),.021,.021)
-							m.link(RUNE,center+Vector3(-.052,.057,0),center+Vector3(.052,-.057,0),.021,.021)
-							m.link("ad82ef",Vector3(0,.48,0),Vector3(.26*k,.7,0),.095)
+			preload("forge.gd").build(m,id,tier)
 		"helmet":
 			if id == "barbute":
 				metal = "985647"
+			m.motif = 9 if id=="crest" else -1
+			m.region = Rect2(-.316,-.238,.632,.471)
 			m.loft(metal,O,[[-.202,.157,.165,0,.026],[-.148,.183,.192],[.046,.204,.211],[.112,.189,.199],[.178,.151,.167],[.212,.09,.116],[.224,.028,.052]],16)
+			m.motif = -1
 			m.loft(trim,O,[[.036,.208,.22],[.046,.216,.224],[.068,.208,.219],[.079,.194,.207]],16)
 			for k in [-1,1]:
 				var cheek := Vector3(.142*k,-.05,.092)
@@ -75,7 +58,11 @@ static func build(m,slot: String,id: String,s := 1) -> void:
 				var p := Vector3(s*(.055-i*.028),-.139+i*.108,0)
 				var w := .195+i*.021
 				m.loft(trim,p,[[0,w,.231],[.014,w+.013,.245],[.033,w,.24]],12)
+				if i==2 and id=="mantle":
+					m.motif = 10
+					m.region = Rect2(-.272,-.264,.544,.244)
 				m.loft(RUST if id=="spikes" else metal,p,[[.026,w,.239],[.068,w-.017,.221],[.123,w-.067,.184,-s*.032],[.158,.104,.119,-s*.071],[.172,.055,.073,-s*.085]],12)
+			m.motif = -1
 			for j in [-1,0,1]:
 				m.link(trim,Vector3(.102*j,.153,.177),Vector3(.102*j,.153,.224-abs(j)*.025),.017,.014)
 			if id!="mantle":
@@ -88,16 +75,22 @@ static func build(m,slot: String,id: String,s := 1) -> void:
 			for j in 3:
 				var w := .236+j*.023
 				m.loft(metal,Vector3(0,-.305+j*.078,0),[[0,w,.205],[.022,w+.008,.216],[.102,w-.008,.193]],14)
+			m.motif = 13 if not magic else -1
+			m.region = Rect2(-.613,-.327,1.226,.746)
 			m.loft(metal,O,[[-.172,.221,.209],[-.097,.286,.232],[.029,.351,.261],[.133,.37,.242],[.207,.307,.19],[.224,.25,.17]],16)
-			for k in [-1,1]:
-				for j in 3:
-					m.link(trim,Vector3(.053*k,.013-j*.048,.261-j*.01),Vector3(k*(.302-j*.048),.171-j*.079,.148+j*.024),.023,.008)
-			m.gem(trim,Vector3(0,.024,.267),.087,.148,.037)
-			m.gem(RUNE if magic else "9a233b",Vector3(0,.036,.298),.043,.088,.022)
+			m.motif = -1
+			if magic:
+				m.gem(RUNE,Vector3(0,.024,.267),.087,.148,.037)
 		"shield":
 			for i in 3:
 				var f := 1.0-i*.073
+				if i==2 and not magic:
+					m.motif = 11
+					m.region = Rect2(-.394,-.41,.788,.912)
 				m.loft([trim,DARK,metal][i],Vector3(0,0,i*.022),[[-.542*f,.009,.019],[-.387*f,.157*f,.071],[-.121*f,.293*f,.118],[.209*f,.328*f,.117],[.342*f,.271*f,.096],[.442*f,.054,.041]],12)
+			m.motif = -1
+			if not magic:
+				return
 			for k in [-1,1]:
 				for j in 3:
 					m.link(trim,Vector3(k*.046,.083-j*.074,.17),Vector3(k*(.237-j*.039),.255-j*.108,.134),.031,.008)

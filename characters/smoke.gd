@@ -24,9 +24,9 @@ func _contact(actor) -> void:
 			var scaled: float = distance/actor.scale.z
 			var x: float = (base.x+axis.x*(scaled-base.z)/axis.z)*actor.scale.x
 			_check(absf(x)<.245,"scaled blade alignment")
-		var length := 1.26 if actor.grip=="cleaver" else 1.46
+		var length: float = actor.blade_tip.position.y
 		_check((base.z+axis.z*length)*actor.scale.z>1.55,"boss surface reach")
-		_check(axis.z>.90 and base.z<1.1 and base.z+axis.z*(1.26 if actor.grip=="cleaver" else 1.46)>1.6,"contact range")
+		_check(axis.z>.90 and base.z<1.1 and base.z+axis.z*length>1.6,"contact range")
 
 func _run() -> void:
 	var actors := []
@@ -64,7 +64,7 @@ func _run() -> void:
 				knight.attack()
 				await create_timer(.51).timeout
 		_check(knight.equip(slot,""),"unequip")
-	_check(contacts==9,"weapon variants")
+	_check(contacts==6+Actor.Gear.ITEMS.weapon.size(),"weapon variants")
 	_check(not knight.equip("weapon","invalid"),"invalid gear")
 	for actor in actors:
 		_check(actor.rig.position.is_zero_approx(),"returned to origin")
