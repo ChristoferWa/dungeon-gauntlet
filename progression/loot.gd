@@ -61,4 +61,25 @@ func item(base: Dictionary, source: String, act: int) -> Dictionary:
 		for i in range(mini(tier,3)):
 			var key: String = pool.pop_at(rng.randi_range(0,pool.size()-1))
 			result.affixes[key] = rng.randi_range(4+3*tier,8+5*tier)
+	if tier==4:
+		if result.slot=="weapon":
+			match result.family:
+				"Sword":
+					result.name = "Bloodrage"
+					result.legendary = "bloodrage"
+					result.affixes["Wrath"] = 25
+				"Axe":
+					result.name = "Worldbreaker"
+					result.legendary = "worldbreaker"
+					result.affixes["Whirlwind"] = 30
+				"Polearm":
+					result.name = "Eye of the Storm"
+					result.legendary = "storm"
+					result.affixes["Whirlwind"] = 30
+		elif result.slot=="helmet":
+			result.name = "Spellbreaker's Crown"
+			result.legendary = "spellbreaker"
+		elif result.slot=="shoulders":
+			result.name = "Pauldrons of Endless Rage"
+			result.legendary = "endless_rage"
 	return result
