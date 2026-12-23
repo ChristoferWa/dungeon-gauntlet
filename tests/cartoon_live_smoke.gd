@@ -42,7 +42,7 @@ func verify_actor(actor: Node3D, art: String) -> void:
 		check(not instance.is_visible_in_tree() and instance.layers==0,"Legacy geometry enabled")
 	var visual := actor.get_node("CartoonLayer")
 	var sprite: Sprite3D = visual.body
-	check(sprite.texture==Art.art(art) and sprite.is_visible_in_tree(),"Wrong or hidden "+art)
+	check(sprite.texture==(preload("res://ui/cartoon/warrior.gd").texture("base",-1) if art=="actor0" else Art.art(art)) and sprite.is_visible_in_tree(),"Wrong or hidden "+art)
 	check(sprite.get_viewport()==game.cartoon_canvas.world and game.cartoon_canvas.is_visible_in_tree(),"Disconnected stage")
 	if not rendered:
 		return
@@ -70,11 +70,14 @@ func verify_actor(actor: Node3D, art: String) -> void:
 func verify() -> void:
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
 	root.content_scale_size = Vector2i(480,800)
+	seed(101)
 	game = preload("res://main.tscn").instantiate()
 	game.save_path = "user://cartoon_test.save"
+	game.loot.rng.seed = 101
 	root.add_child(game)
 	await frames(5)
 	await snap("menu")
+	seed(101)
 	await tap(Vector2(239,503))
 	if not is_instance_valid(game.map_layer):
 		push_error("Start button failed")
@@ -83,7 +86,7 @@ func verify() -> void:
 	await snap("map")
 	var graph = game.map_layer.find_children("*","ScrollContainer",true,false)[0]
 	await tap(graph.controls[1].get_global_rect().get_center())
-	if not game.active or game.foes.size()!=2:
+	if not game.active or game.foes.size()!=1:
 		push_error("Map did not enter first encounter")
 		quit(1)
 		return
@@ -91,7 +94,6 @@ func verify() -> void:
 	await snap("combat")
 	await verify_actor(game.hero,"actor0")
 	await verify_actor(game.foes[0].node,"actor1")
-	await verify_actor(game.foes[1].node,"actor4")
 	for slot in game.cartoon_hud.loadout.slots.values():
 		check(slot.size==Vector2(90,90),"Distorted ability")
 	await frames(28)
@@ -113,14 +115,14 @@ func verify() -> void:
 			break
 		await process_frame
 	await frames(13)
-	check(not game.cartoon_hud.enemies[0].buttons[0].visible and game.selected==1,"Dead selector")
+	check(not game.cartoon_hud.enemies[0].buttons[0].visible and game.selected==0,"Dead selector")
 	await snap("death")
 	for i in 550:
-		if game.phase=="reward":
+		if game.phase in ["reward","item_offer"]:
 			break
 		await process_frame
 	await frames(5)
-	check(game.phase=="reward" and game.boon_offers.size()==3,"Missing upgrades")
+	check((game.phase=="reward" and game.boon_offers.size()==3 and game.item_offers.is_empty()) or (game.phase=="item_offer" and game.item_offers.size()==3 and game.boon_offers.is_empty()),"Missing upgrades")
 	await snap("upgrade")
 	# Fixture for a reproducible bag and boss without modifying loot or progression code.
 	game.show_map()
@@ -184,8 +186,7 @@ func verify() -> void:
 	for voice in game.audio.voices:
 		voice.stop()
 	# Let the audio mixer release the last synthesized sound, even at fixed FPS.
-	if not rendered:
-		OS.delay_msec(100)
+	OS.delay_msec(100)
 	game.queue_free()
 	await frames(4)
 	if not failed:

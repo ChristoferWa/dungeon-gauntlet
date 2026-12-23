@@ -18,6 +18,9 @@ chmod +x "$editor"
 timeout 60 "$editor" --headless --fixed-fps 30 --path . --script tests/cartoon_live_smoke.gd 2>&1 | tee "$tmp/live.log"
 ! grep -q 'ERROR:' "$tmp/live.log" || exit 1
 grep -q 'Live cartoon smoke passed' "$tmp/live.log"
+timeout 60 "$editor" --headless --fixed-fps 30 --path . --script tests/progression.gd 2>&1 | tee "$tmp/progression.log"
+! grep -q "ERROR:" "$tmp/progression.log" || exit 1
+grep -q "Progression checks failed = false" "$tmp/progression.log"
 "$editor" --headless --path . --export-release Web build/web/index.html
 test -s build/web/index.html
 test -s build/web/index.wasm

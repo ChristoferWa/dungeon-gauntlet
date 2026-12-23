@@ -19,13 +19,10 @@ func display(worn:Dictionary,bag:Array,relics:Array,gold:int) -> void:
 	S.panel(self,Rect2(355,19,108,43),S.INK,S.GOLD)
 	S.pic(self,"gold",Rect2(361,25,32,31))
 	S.label(self,str(gold),Rect2(392,20,65,41),20,S.GOLD)
-	S.pic(self,"actor0",Rect2(101,86,259,251))
-	if worn.has("weapon"):
-		var sword := S.pic(self,icon(worn.weapon),Rect2(297,98,142,142))
-		sword.pivot_offset = Vector2(20,122)
-		sword.rotation = -.55
-	if worn.has("shield"):
-		S.pic(self,"shield",Rect2(153,205,94,105))
+	var preview := preload("stage.gd").new()
+	add_child(preview)
+	preview.fighter(0,211,313,196)
+	preview.dress(worn)
 	for i in SLOTS.size():
 		var entry:Dictionary = worn.get(SLOTS[i],{})
 		var b := S.slot(self,icon(entry) if entry else "",Rect2(27 if i<3 else 385,84+i%3*84,68,68),entry.get("rarity",-1),inspected.emit.bind(entry))

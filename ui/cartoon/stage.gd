@@ -10,6 +10,9 @@ var clock := 0.
 var weapon := "sword"
 var hero_blade:Sprite3D
 var shield:Sprite3D
+const Warrior = preload("warrior.gd")
+var pieces := {}
+var enchanted := []
 
 func _init() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
@@ -58,8 +61,19 @@ func fighter(kind:int,x:float,floor_y:float,width:float) -> Dictionary:
 		held = layer(hand,weapon if kind==0 else ["","axe","axe","ember_core"][kind],29,29,2,114)
 	if kind==0:
 		hero_blade = held
-		shield = layer(torso,"shield",-12,49,3,77)
+		shield = layer(torso,"shield",-32,52,5,77)
 		hand.rotation.z = .24
+		c.texture = Warrior.texture("base",-1)
+		c.pixel_size = 160./c.texture.get_width()
+		c.position.y = 80
+		pieces = {"shield":shield,"weapon":held}
+		for slot in ["cape","chest","helmet","shoulders"]:
+			var piece := layer(torso,slot,0,80,0,160)
+			piece.render_priority = {"cape":0,"chest":2,"helmet":3,"shoulders":4}[slot]
+			pieces[slot] = piece
+		shield.render_priority = 5
+		held.render_priority = 6
+		dress({})
 	elif kind==3:
 		held.position = Vector3(-4,37,2)
 		held.pixel_size *= .29
@@ -71,6 +85,33 @@ func fighter(kind:int,x:float,floor_y:float,width:float) -> Dictionary:
 	fighters.append({"anchor":anchor,"kind":kind,"rig":rig,"torso":torso,"hand":hand,"sprite":c,"dead":false,"action":null})
 	return fighters.back()
 
+func dress(gear:Dictionary) -> void:
+	enchanted.clear()
+	for slot in pieces:
+		var sprite:Sprite3D = pieces[slot]
+		var item:Dictionary = gear.get(slot,{})
+		var rank:int = item.get("rarity",-1)
+		sprite.visible = rank>=0 or slot in ["weapon","shield"]
+		sprite.modulate = Color.WHITE
+		if not sprite.visible: continue
+		var art:String = slot
+		var width := 160.
+		if slot=="weapon":
+			weapon = str(item.get("family","Sword")).to_lower()
+			art = weapon
+			width = 129. if weapon=="polearm" else 100.
+			if rank==4: art = item.legendary
+			sprite.position = Vector3(width*.39,width*.39,6)
+		elif slot=="shield":
+			width = 56. if rank<0 else 69.
+		if rank==4: enchanted.append(sprite)
+		if (rank>=3 and slot=="weapon") or (rank==3 and slot=="shield"):
+			sprite.texture = S.art(art)
+			if slot=="weapon": sprite.position = Vector3(width*.28,width*.28,6)
+		else:
+			sprite.texture = Warrior.texture(art,rank)
+		sprite.pixel_size = width/sprite.texture.get_width()
+
 func equip(id:String) -> void:
 	weapon = id
 	hero_blade.texture = S.art(id)
@@ -78,6 +119,9 @@ func equip(id:String) -> void:
 
 func _process(dt:float) -> void:
 	clock += dt
+	for piece in enchanted:
+		if is_instance_valid(piece) and piece.modulate.g>.9:
+			piece.modulate.r = 1.15+.15*sin(clock*4.)
 	for f in fighters:
 		if f.dead:
 			continue
@@ -109,18 +153,19 @@ func animate(i:int,move:String) -> void:
 	for item in f.torso.find_children("*","Sprite3D",true,false):
 		item.modulate.a = 1.
 	if not live and f.kind==0 and shield:
-		shield.position = Vector3(-12,49,3)
+		shield.position = Vector3(-32,52,5)
 	var t := rig.create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 	f.action = t
 	match move:
 		"attack":
-			t.tween_property(hand,"rotation:z",sign_x*.96,.08)
+			var thrust:bool = f.kind==0 and weapon=="polearm"
+			t.tween_property(hand,"rotation:z",-.45 if thrust else sign_x*.96,.08)
 			t.parallel().tween_property(rig,"position:x",-sign_x*(15 if fighters.size()>1 else 62),.08)
 			t.tween_callback(swing.bind(rig,sign_x))
-			t.tween_property(hand,"rotation:z",-sign_x*1.05,.12)
+			t.tween_property(hand,"rotation:z",-sign_x*(.8 if thrust else 1.05),.12)
 			var reach := 43 if fighters.size()>1 else -46
 			if live and f.kind==0:
-				reach = 18
+				reach = 28 if thrust else 18
 			t.parallel().tween_property(rig,"position:x",sign_x*reach,.12)
 			t.parallel().tween_property(rig,"rotation:z",-sign_x*.13,.12)
 			if not live and fighters.size()>1:
@@ -129,7 +174,7 @@ func animate(i:int,move:String) -> void:
 		"block":
 			t.tween_property(shield,"position",Vector3(54,73,4),.15)
 			t.tween_interval(.41)
-			t.tween_property(shield,"position",Vector3(-12,49,3),.24)
+			t.tween_property(shield,"position",Vector3(-32,52,5),.24)
 		"cast":
 			t.tween_property(hand,"rotation:z",sign_x*.66,.23)
 			t.parallel().tween_property(rig,"position:y",14.,.23)
