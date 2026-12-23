@@ -382,6 +382,7 @@ func use_ability(i: int) -> void:
 		rage = 0
 		wrath_cooldown = 25.0
 		if has_legendary("endless_rage"):
+			cartoon_canvas.flare_design("shoulders","shoulders_rage")
 			for slot in cooldowns.size():
 				cooldowns[slot] = maxf(0.,cooldowns[slot]-3.)
 		if ultimate=="Wrath":
@@ -915,7 +916,7 @@ func show_item_choices(source: String,shop: bool) -> void:
 			details += "\n+%d%% %s" % [item.affixes[key],key]
 		if item.has("legendary"):
 			details += "\n"+legendary_description(str(item.legendary))
-		b.text = "%s %s\n+%d DMG / +%d HP%s%s" % [Loot.NAMES[item.rarity],item.name if item.rarity==4 else item.get("family",item.name),item.damage,item.health,details,"\n%d gold"%item.price if shop else ""]
+		b.text = "%s %s\n+%d DMG / +%d HP%s%s" % [Loot.NAMES[item.rarity],item.name,item.damage,item.health,details,"\n%d gold"%item.price if shop else ""]
 		b.add_theme_font_size_override("font_size",14)
 		b.custom_minimum_size.y = 75
 		style_rarity(b,item.rarity)
@@ -946,6 +947,8 @@ func take_item(item: Dictionary, equip_now: bool = true) -> void:
 	finish_node()
 
 func equip_item(item: Dictionary) -> bool:
+	if item.has("visual_id") and not Loot.Designs.valid(item):
+		return false
 	if not hero.call("equip_visual",item.slot,item.id,Forge.TIERS[int(item.rarity)]):
 		status.text = "Equipment unavailable"
 		return false
@@ -1246,7 +1249,25 @@ func inspect_equipped(slot: String) -> void:
 	var panel := inventory_panel("EQUIPPED")
 	var item: Dictionary = gear.get(slot,{})
 	inventory_label(panel,item_summary(item),Color(Loot.COLORS[int(item.get("rarity",0))]))
+	if backpack.size()<BAG_CAPACITY:
+		inventory_button(panel,"Unequip",unequip_item.bind(slot))
 	inventory_button(panel,"Back",open_inventory)
+
+func unequip_item(slot:String) -> void:
+	if phase!="map" and not (phase=="item_offer" and shop_mode): return
+	if not gear.has(slot) or backpack.size()>=BAG_CAPACITY: return
+	var old:Dictionary = gear[slot]
+	if not hero.call("equip_visual",slot,"",Forge.TIERS[0]): return
+	gear.erase(slot)
+	backpack.append(old)
+	power -= old.damage
+	gear_power -= old.damage
+	max_hp -= old.health
+	gear_hp -= old.health
+	hp = minf(hp,max_hp)
+	hero_visual.suppress_original()
+	cartoon_canvas.dress(gear)
+	open_inventory()
 
 func inspect_backpack(index: int) -> void:
 	if index<0 or index>=backpack.size():
@@ -1355,6 +1376,7 @@ func configure_boss_attack(f: Dictionary, first: bool) -> void:
 	f.warned = false
 
 func cancel_enemy_cast(f: Dictionary) -> void:
+	cartoon_canvas.flare_design("helmet","helmet_spellbreaker")
 	if f.get("boss",false):
 		var remaining: float = maxf(0,float(f.timer))
 		f.attack_index += 1

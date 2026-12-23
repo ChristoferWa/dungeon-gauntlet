@@ -12,7 +12,8 @@ var hero_blade:Sprite3D
 var shield:Sprite3D
 const Warrior = preload("warrior.gd")
 var pieces := {}
-var enchanted := []
+var enchanted := {}
+var blade_trail := Color.TRANSPARENT
 
 func _init() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
@@ -63,13 +64,16 @@ func fighter(kind:int,x:float,floor_y:float,width:float) -> Dictionary:
 		hero_blade = held
 		shield = layer(torso,"shield",-32,52,5,77)
 		hand.rotation.z = .24
-		c.texture = Warrior.texture("base",-1)
+		c.texture = Warrior.tile(74)
 		c.pixel_size = 160./c.texture.get_width()
 		c.position.y = 80
 		pieces = {"shield":shield,"weapon":held}
-		for slot in ["cape","chest","helmet","shoulders"]:
-			var piece := layer(torso,slot,0,80,0,160)
-			piece.render_priority = {"cape":0,"chest":2,"helmet":3,"shoulders":4}[slot]
+		for slot in ["cape","chest","helmet","shoulders","far_shoulder"]:
+			var piece := layer(torso,"shoulders",0,80,0,160)
+			piece.render_priority = {"cape":0,"chest":2,"helmet":3,"shoulders":4,"far_shoulder":2}[slot]
+			if slot=="cape":
+				piece.scale.x = 1.12
+				piece.position.x = -8.
 			pieces[slot] = piece
 		shield.render_priority = 5
 		held.render_priority = 6
@@ -86,31 +90,37 @@ func fighter(kind:int,x:float,floor_y:float,width:float) -> Dictionary:
 	return fighters.back()
 
 func dress(gear:Dictionary) -> void:
-	enchanted.clear()
-	for slot in pieces:
-		var sprite:Sprite3D = pieces[slot]
+	blade_trail = Color.TRANSPARENT
+	for key in pieces:
+		var far_side:bool = key=="far_shoulder"
+		var slot:String = "shoulders" if far_side else key
+		var sprite:Sprite3D = pieces[key]
 		var item:Dictionary = gear.get(slot,{})
-		var rank:int = item.get("rarity",-1)
-		sprite.visible = rank>=0 or slot in ["weapon","shield"]
-		sprite.modulate = Color.WHITE
-		if not sprite.visible: continue
-		var art:String = slot
-		var width := 160.
+		var id:String = Warrior.START.get(slot,"") if item.is_empty() else Warrior.resolve(item)
+		if enchanted.has(key) and enchanted[key].id!=id:
+			enchanted[key].free()
+			enchanted.erase(key)
+		sprite.visible = id!=""
+		if not sprite.visible:
+			sprite.texture = null
+			continue
+		var width := Warrior.width(id)
+		sprite.texture = Warrior.layer(id,far_side)
+		sprite.pixel_size = width/Warrior.TILE
 		if slot=="weapon":
-			weapon = str(item.get("family","Sword")).to_lower()
-			art = weapon
-			width = 129. if weapon=="polearm" else 100.
-			if rank==4: art = item.legendary
-			sprite.position = Vector3(width*.39,width*.39,6)
-		elif slot=="shield":
-			width = 56. if rank<0 else 69.
-		if rank==4: enchanted.append(sprite)
-		if (rank>=3 and slot=="weapon") or (rank==3 and slot=="shield"):
-			sprite.texture = S.art(art)
-			if slot=="weapon": sprite.position = Vector3(width*.28,width*.28,6)
-		else:
-			sprite.texture = Warrior.texture(art,rank)
-		sprite.pixel_size = width/sprite.texture.get_width()
+			weapon = Warrior.Designs.catalog()[id].group
+			# The grip is at (18,142) on a 160-unit canvas.
+			sprite.position = Vector3(62.,62.,0.)*width/160.+Vector3(0,0,6)
+			if Warrior.Designs.COLORS.has(id):
+				blade_trail = Color(Warrior.Designs.COLORS[id])
+		if not far_side and item.get("effect_id",id)==id and Warrior.Designs.COLORS.has(id) and not enchanted.has(key):
+			var fx := preload("enchantment.gd").new()
+			fx.attach(sprite,slot,id,width)
+			enchanted[key] = fx
+
+func flare_design(slot:String,id:String) -> void:
+	if enchanted.has(slot) and enchanted[slot].id==id:
+		enchanted[slot].flash = .85
 
 func equip(id:String) -> void:
 	weapon = id
@@ -119,9 +129,6 @@ func equip(id:String) -> void:
 
 func _process(dt:float) -> void:
 	clock += dt
-	for piece in enchanted:
-		if is_instance_valid(piece) and piece.modulate.g>.9:
-			piece.modulate.r = 1.15+.15*sin(clock*4.)
 	for f in fighters:
 		if f.dead:
 			continue
@@ -158,11 +165,12 @@ func animate(i:int,move:String) -> void:
 	f.action = t
 	match move:
 		"attack":
+			var heavy:bool = f.kind==0 and weapon=="axe"
 			var thrust:bool = f.kind==0 and weapon=="polearm"
-			t.tween_property(hand,"rotation:z",-.45 if thrust else sign_x*.96,.08)
+			t.tween_property(hand,"rotation:z",-.45 if thrust else sign_x*(1.24 if heavy else .96),.08)
 			t.parallel().tween_property(rig,"position:x",-sign_x*(15 if fighters.size()>1 else 62),.08)
 			t.tween_callback(swing.bind(rig,sign_x))
-			t.tween_property(hand,"rotation:z",-sign_x*(.8 if thrust else 1.05),.12)
+			t.tween_property(hand,"rotation:z",-sign_x*(.8 if thrust else (1.24 if heavy else 1.05)),.12)
 			var reach := 43 if fighters.size()>1 else -46
 			if live and f.kind==0:
 				reach = 28 if thrust else 18
@@ -238,7 +246,8 @@ func swing(rig:Node3D,side:float) -> void:
 			var a := lerpf(1.82,-.63,u)
 			var dir := Vector3(side*cos(a),sin(a),0)
 			for edge in 2:
-				var tint := trail_color if edge==0 else S.WHITE
+				var ink := blade_trail if blade_trail.a>0 and hero_blade and rig.is_ancestor_of(hero_blade) else trail_color
+				var tint := ink if edge==0 else ink.lightened(.55)
 				tint.a = sin(PI*u)*(.16 if edge==0 else .9)
 				mesh.surface_set_color(tint)
 				mesh.surface_add_vertex(Vector3(61*side,68,6)+dir*(101.-band*14.+edge*(14.-band*9.)*sin(u*PI)))

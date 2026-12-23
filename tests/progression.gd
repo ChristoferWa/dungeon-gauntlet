@@ -14,7 +14,7 @@ func check(ok:bool):
 
 func snap(id):
 	for i in 3: await process_frame
-	if DisplayServer.get_name()=="headless": return
+	if DisplayServer.get_name()=="headless" or "--capture" not in OS.get_cmdline_user_args(): return
 	await RenderingServer.frame_post_draw
 	check(root.get_texture().get_image().save_png(OUT+id+".png")==OK)
 
