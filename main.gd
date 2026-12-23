@@ -2,6 +2,10 @@ extends Node3D
 
 const Actor = preload("res://character_actor.gd")
 const VFX = preload("res://ui/combat_vfx.gd")
+const SpellOrb = preload("res://ui/spell_orb.gd")
+const ABILITY_NAMES = ["Cleave","Block","Pummel","Execute","Wrath","Slam"]
+const ABILITY_CD = [9.0,9.0,7.0,7.0,25.0,12.0]
+var camera_impact: float = 0.0
 var attack_busy: bool = false
 var attack_queue: Array[Dictionary] = []
 var attack_tween: Tween
@@ -163,7 +167,7 @@ func build_ui() -> void:
 	var bottom = VBoxContainer.new()
 	root.add_child(bottom)
 	bottom.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom.offset_top = -220
+	bottom.offset_top = -212
 	bottom.offset_left = 10
 	bottom.offset_right = -10
 	bottom.offset_bottom = -8
@@ -171,35 +175,28 @@ func build_ui() -> void:
 	bottom.add_child(targets)
 	health = ProgressBar.new()
 	health.custom_minimum_size.y = 25
+	var track = StyleBoxFlat.new()
+	track.bg_color = Color("#17111c")
+	track.border_color = Color("#b79861")
+	track.set_border_width_all(1)
+	track.set_corner_radius_all(8)
+	health.add_theme_stylebox_override("background",track)
+	var life_fill = StyleBoxFlat.new()
+	life_fill.bg_color = Color("#a83743")
+	life_fill.set_corner_radius_all(7)
+	health.add_theme_stylebox_override("fill",life_fill)
 	bottom.add_child(health)
 	gear_label = Label.new()
 	gear_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	gear_label.add_theme_font_size_override("font_size",12)
 	bottom.add_child(gear_label)
 	var row = HBoxContainer.new()
+	row.add_theme_constant_override("separation",4)
 	bottom.add_child(row)
 	for i in range(6):
-		var b = Button.new()
+		var b = SpellOrb.new()
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0,96)
-		b.add_theme_constant_override("icon_max_width",58)
-		for state in ["normal","hover","pressed","disabled","focus"]:
-			var tile = StyleBoxFlat.new()
-			tile.bg_color = Color("#171923") if state != "pressed" else Color("#44344a")
-			tile.border_color = ability_colors[i].darkened(0.45) if state == "disabled" else ability_colors[i].darkened(0.12)
-			tile.set_border_width_all(2)
-			tile.set_corner_radius_all(9)
-			tile.content_margin_top = 5
-			tile.content_margin_bottom = 5
-			tile.content_margin_left = 2
-			tile.content_margin_right = 2
-			b.add_theme_stylebox_override(state,tile)
-		b.add_theme_font_size_override("font_size",11)
-		b.icon = preload("res://ui/ability_icons.gd").make_icon(1 if i==5 else i)
-		b.expand_icon = true
-		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		b.add_theme_color_override("font_color",ability_colors[i])
+		b.configure(ABILITY_NAMES[i],ability_colors[i],preload("res://ui/ability_icons.gd").make_icon(i),i==4)
 		b.pressed.connect(use_ability.bind(i))
 		row.add_child(b)
 		buttons.append(b)
@@ -403,10 +400,11 @@ func _process(delta: float) -> void:
 		target_buttons[i].text = ("%s\n%s %d HP" % [f.name,"▶" if i==selected else "",int(f.hp)])
 		target_buttons[i].disabled = f.hp<=0 or not active
 	for i in range(6):
-		var name_text = ["Cleave","Block","Pummel","Execute","Wrath","Slam"][i]
 		var cd_index: int = 4 if i==5 else i
-		buttons[i].disabled = not active or ((rage<100 or wrath_cooldown>0) if i==4 else cooldowns[cd_index]>0)
-		buttons[i].text = name_text+"\n"+(("%.1fs"%wrath_cooldown if wrath_cooldown>0 else "%d%%"%int(rage)) if i==4 else ("%.1fs"%cooldowns[cd_index] if cooldowns[cd_index]>0 else "Ready"))
+		var left: float = wrath_cooldown if i==4 else cooldowns[cd_index]
+		var unavailable: bool = not active or left>0 or (i==4 and rage<100)
+		buttons[i].call("update_state",left,ABILITY_CD[i],rage/100.0,unavailable)
+	update_camera_impact(delta)
 
 func clear_rewards() -> void:
 	for child in rewards.get_children():
@@ -552,7 +550,7 @@ func play_next_attack() -> void:
 		attack_tween.tween_callback(resolve_contact.bind(i,float(request.damage),int(request.effect)))
 		attack_tween.tween_interval(0.06)
 		attack_tween.tween_callback(func(): hero.call("run"))
-		attack_tween.tween_property(hero,"position",home,0.20)
+		attack_tween.tween_property(hero,"position",home,0.20).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
 		attack_tween.tween_callback(end_attack)
 		return
 
@@ -560,17 +558,8 @@ func resolve_contact(i: int, damage: float, effect: int = -1) -> void:
 	if not active or i >= foes.size() or foes[i].hp<=0:
 		return
 	var target: Node3D = foes[i].node
-	var center: Vector3 = target.position+Vector3(0,1.25,0)
-	var direction: Vector3 = (target.position-hero.position).normalized()
-	var sideways: Vector3 = Vector3(-direction.z,0,direction.x)
-	for k in range(9):
-		var angle = -1.15+float(k)*0.28
-		var p = center + sideways*sin(angle)*0.95 - direction*cos(angle)*0.45
-		var streak = ball(self,p,Vector3(0.30,0.10,0.20),Color("#ffe6a5"),true)
-		var t = create_tween()
-		t.tween_property(streak,"scale",Vector3.ONE*0.01,0.19)
-		t.tween_callback(streak.queue_free)
-	VFX.strike(self,hero.position,target.position,2 if effect==5 else effect)
+	VFX.strike(self,hero.position,target.position,effect)
+	camera_impact = maxf(camera_impact,0.12 if effect==4 else (0.075 if effect>=0 else 0.025))
 	audio.play_sound(["cleave","block","pummel","execute","wrath","slam"][effect] if effect>=0 else "hit")
 	apply_hit(i,damage)
 
@@ -733,3 +722,12 @@ func show_start_screen() -> void:
 	play.custom_minimum_size.y = 64
 	play.pressed.connect(start_run)
 	panel.add_child(play)
+
+func update_camera_impact(delta: float) -> void:
+	if not is_instance_valid(camera):
+		return
+	if not active:
+		camera_impact = 0.0
+	camera_impact = move_toward(camera_impact,0.0,delta*.55)
+	camera.h_offset = sin(elapsed*72.0)*camera_impact
+	camera.v_offset = cos(elapsed*57.0)*camera_impact*.45
