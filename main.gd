@@ -7,6 +7,8 @@ var owned_relics: Array[String] = []
 var relic_offers: Array[Dictionary] = []
 var phoenix_used := false
 var relic_reward_resolved := false
+const BOSS_WINDUP := 3.2
+const BOSS_FINAL_WINDUP := 2.6
 var dungeon = DungeonMap.new()
 var loot = Loot.new()
 var act := 1
@@ -326,6 +328,11 @@ func next_wave() -> void:
 		var magic: bool = kind in ["Grave Hexer","Bone King"]
 		var period: float = 4.8 if magic else (2.9 if kind=="Flesh Hound" else 3.8)
 		foes.append({"node":n,"hp":life,"max":life,"name":kind,"magic":magic,"period":period,"timer":randf_range(1.9,3.8)+i*.45,"warned":false})
+		if boss:
+			foes[i]["boss"] = true
+			foes[i]["attack_index"] = 0
+			foes[i]["enraged"] = false
+			configure_boss_attack(foes[i],true)
 		var b = Button.new()
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.custom_minimum_size.y = 42
@@ -420,9 +427,8 @@ func use_ability(i: int) -> void:
 			whirlwind_timer = 0.0
 			if has_legendary("storm"):
 				for f in foes:
-					if f.hp>0 and f.magic and f.timer<=1.8:
-						f.timer = f.period+.8
-						f.warned = false
+					if f.hp>0 and f.magic and f.timer<=warning_window(f):
+						cancel_enemy_cast(f)
 		return
 	var cd_index: int = 4 if i==5 else i
 	if cooldowns[cd_index]>0:
@@ -675,9 +681,8 @@ func interrupt_target() -> void:
 	if selected >= foes.size():
 		return
 	var f: Dictionary = foes[selected]
-	if f.hp > 0 and f.magic and f.timer <= 1.8:
-		f.timer = f.period + 0.8
-		f.warned = false
+	if f.hp > 0 and f.magic and f.timer <= warning_window(f):
+		cancel_enemy_cast(f)
 		status.text = "Interrupted: " + f.name
 		audio.play_sound("interrupt")
 		if has_legendary("spellbreaker"):
@@ -687,17 +692,25 @@ func update_enemy_attacks(delta: float) -> void:
 	for f in foes:
 		if f.hp <= 0:
 			continue
+		if f.get("boss",false) and not f.enraged and f.hp/f.max<=.25:
+			f.enraged = true
+			status.text = "ENRAGE — the boss grows desperate!"
 		f.timer -= delta
-		if f.timer <= 1.8 and not f.warned:
+		if f.timer <= warning_window(f) and not f.warned:
 			f.warned = true
 			audio.play_sound("cast" if f.magic else "warning")
 		if f.timer > 0:
 			continue
-		f.timer = f.period + randf_range(-.25,.25)
-		f.warned = false
+		var boss_attack: bool = f.get("boss",false)
+		var attack_name: String = f.get("attack_name",f.name)
 		f.node.attack()
 		var blocked: bool = not f.magic and shield > 0
+		var magic_hit: bool = f.magic
 		var damage: float = (5.0+wave*1.3)*(1.55 if f.magic else 1.0)
+		if boss_attack:
+			damage = max_hp*float(f.damage_fraction)*(1.12 if f.enraged else 1.0)
+			VFX.burst(self,hero.position,Color("#b178ff") if magic_hit else Color("#ff6944"),1.8,18)
+			camera_impact = .16 if not blocked else .06
 		if blocked:
 			damage *= .2
 			if owns_relic("warding_rune"):
@@ -708,7 +721,13 @@ func update_enemy_attacks(delta: float) -> void:
 		hero.call("hit")
 		impact_sparks(hero.position+Vector3.UP,Color("#8fdfff") if blocked else Color("#bd83ff") if f.magic else Color("#ff6262"),8)
 		audio.play_sound("block" if blocked else "magic" if f.magic else "hit")
-		status.text = "Blocked!" if blocked else f.name + " hit you"
+		status.text = ("BLOCKED: " if blocked else "")+attack_name+" — %d damage" % roundi(damage*(1.0-armor_bonus/100.0))
+		if boss_attack:
+			f.attack_index += 1
+			configure_boss_attack(f,false)
+		else:
+			f.timer = f.period + randf_range(-.25,.25)
+			f.warned = false
 		if hp <= 0:
 			if owns_relic("phoenix_feather") and not phoenix_used:
 				phoenix_used = true
@@ -725,17 +744,23 @@ func update_telegraphs() -> void:
 	for i in range(cast_bars.size()):
 		var f: Dictionary = foes[i]
 		var marker = cast_bars[i]
-		var warning: bool = active and f.hp > 0 and f.timer <= 1.8
+		var warning: bool = active and f.hp > 0 and f.timer <= warning_window(f)
 		marker.visible = warning
 		target_progress[i].visible = active and f.hp > 0
 		target_progress[i].value = clampf(1.0-f.timer/float(f.period),0.0,1.0)
 		if warning:
-			marker.text = "CAST !" if f.magic else "HIT !"
+			marker.text = "%.1fs" % maxf(0,f.timer) if f.get("boss",false) else ("CAST !" if f.magic else "HIT !")
 			marker.modulate = Color("#c59aff") if f.magic else Color("#ffad55")
 			marker.scale = Vector3.ONE*(1.0+sin(elapsed*15.0)*0.12)
 			if i == selected:
 				cast_warning.show()
-				cast_warning.text = ("PUMMEL / SLAM" if unlocked.has(5) else "PUMMEL") if f.magic else "SHIELD BLOCK"
+				var counter: String = ("PUMMEL / SLAM" if unlocked.has(5) else "PUMMEL") if f.magic else "SHIELD BLOCK"
+				if f.get("boss",false):
+					cast_warning.text = "%s — %.1fs\n%s" % [f.attack_name,maxf(0,f.timer),counter]
+					cast_progress.show()
+					cast_progress.value = clampf(1.0-f.timer/warning_window(f),0.0,1.0)
+				else:
+					cast_warning.text = counter
 
 func on_path_selected(side: int) -> void:
 	if phase != "path":
@@ -1381,3 +1406,27 @@ func take_relic(id: String) -> void:
 	relic_offers.clear()
 	phase = "resolved"
 	after_skill_reward()
+
+func warning_window(f: Dictionary) -> float:
+	return float(f.get("windup",1.8))
+
+func configure_boss_attack(f: Dictionary, first: bool) -> void:
+	# Alternation keeps both starting counters viable without requiring new skills.
+	var magic: bool = int(f.attack_index)%2==1
+	f.magic = magic
+	var spider: bool = f.name=="Broodmother"
+	f.attack_name = ("Venom Eruption" if spider else "Soul Drain") if magic else ("Crushing Mandibles" if spider else "King's Judgment")
+	f.damage_fraction = .44 if magic else .52
+	f.windup = BOSS_FINAL_WINDUP if f.enraged else BOSS_WINDUP
+	# Each attack family repeats no sooner than 9 seconds, even in enrage.
+	f.period = 4.8 if f.enraged else 6.0
+	f.timer = 4.5 if first else f.period
+	f.warned = false
+
+func cancel_enemy_cast(f: Dictionary) -> void:
+	if f.get("boss",false):
+		f.attack_index += 1
+		configure_boss_attack(f,false)
+	else:
+		f.timer = f.period+.8
+		f.warned = false
