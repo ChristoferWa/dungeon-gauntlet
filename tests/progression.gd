@@ -35,6 +35,7 @@ func verify():
 	game.save_path = "user://progression.test"
 	seed(711)
 	game.start_run()
+	if game.chapters: game.chapters._finish(true)
 	game.loot.rng.seed = 711
 	game.loot.rarity_bonus = 1.
 	for row in 10:
@@ -80,6 +81,7 @@ func verify():
 	await create_timer(1.3).timeout
 	check(not game.hero_visual.anchor.visible)
 	game.start_run()
+	if game.chapters: game.chapters._finish(true)
 	for slot in ["helmet","chest","shoulders","cape"]:
 		check(not game.cartoon_canvas.pieces[slot].visible)
 	game.hp = 63.
@@ -96,6 +98,7 @@ func verify():
 	check(game.hp==93 and game.power==13)
 	for row in range(2,9): check(game.dungeon.enter(row*3+1))
 	game.choose_node(27)
+	if game.chapters: game.chapters._finish(true)
 	game.finish_wave()
 	await snap("boss")
 	check(game.phase=="item_offer" and game.gold==60 and game.boon_offers.is_empty())
@@ -103,6 +106,7 @@ func verify():
 	await snap("ultimate")
 	check(game.phase=="ultimate_choice" and game.unlocked==[1,2])
 	game.choose_ultimate("Wrath")
+	if game.chapters: game.chapters._finish(true)
 	check(game.act==2 and game.hp==93 and game.owned_relics.is_empty())
 	game.queue_free()
 	for i in 5: await process_frame

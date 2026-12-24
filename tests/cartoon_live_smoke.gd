@@ -79,6 +79,7 @@ func verify() -> void:
 	await snap("menu")
 	seed(101)
 	await tap(Vector2(239,503))
+	if game.chapters: await tap(Vector2(240,745))
 	if not is_instance_valid(game.map_layer):
 		push_error("Start button failed")
 		quit(1)
@@ -147,12 +148,14 @@ func verify() -> void:
 	await frames(5)
 	graph = game.map_layer.find_children("*","ScrollContainer",true,false)[0]
 	await tap(graph.controls[27].get_global_rect().get_center())
+	if game.chapters: await tap(Vector2(240,745))
 	check(game.room_kind=="boss" and game.active,"Boss entry")
 	await snap("boss")
 	await verify_actor(game.hero,"actor0")
 	await verify_actor(game.foes[0].node,"actor5")
 	game.act = 2
 	game.enter_world()
+	if game.chapters: game.chapters._finish(true)
 	game.dungeon.enter(1)
 	game.next_wave()
 	await frames(4)
@@ -188,6 +191,9 @@ func verify() -> void:
 		check(game.hero_visual.active==choice,"Ultimate failed")
 		await snap(choice.to_lower())
 		game.hero_visual.stop()
+	if game.chapters:
+		for player in game.chapters.audio.find_children("*","AudioStreamPlayer",true,false):
+			player.stop()
 	for voice in game.audio.voices:
 		voice.stop()
 	# Let the audio mixer release the last synthesized sound, even at fixed FPS.

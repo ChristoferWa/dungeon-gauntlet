@@ -69,12 +69,16 @@ func verify():
 	game.world_changed.connect(func(data): changes.append(data.id))
 	seed(711)
 	game.start_run()
+	if game.chapters: game.chapters._finish(true)
 	game.loot.rng.seed = 711
 	game.equip_item(game.loot.item(Game.GEAR[0],"combat",1))
 	var gear = game.gear.duplicate(true)
 	game.owned_relics.append("hourglass")
 	game.hp = 63
 	for index in 5:
+		if index>0 and game.chapters:
+			check(game.chapters.active=="intro","World intro")
+			game.chapters._finish(true)
 		var act := index+1
 		var data := Worlds.world(act)
 		check(game.act==act and game.room.biome==IDS[index],"World order")
@@ -89,6 +93,9 @@ func verify():
 		check(seen.size()==4 and seen.has_all(Array(ROSTERS[index].split(" "))),"Roster")
 		for row in 9: check(game.dungeon.enter(row*3+1),"Fixture path")
 		game.choose_node(27)
+		if game.chapters:
+			check(not game.active and game.chapters.active=="boss","Boss gate")
+			game.chapters._finish(true)
 		check(game.foes[0].id==BOSSES[index] and game.active,"Boss selection")
 		if game.room.catalog:
 			check(game.room.backdrop.texture==game.room.catalog.boss_texture(data.id),"Boss art")
@@ -106,13 +113,21 @@ func verify():
 			if game.phase=="ability_choice": game.learn_ability([0,3,5][index-1])
 			check(game.phase=="relic_choice","Relic offer")
 			game.take_relic(game.relic_offers[0].id)
+		if game.chapters:
+			check(game.chapters.active=="defeated" and game.act==act,"Reward gate")
+			game.chapters._finish(true)
 		check(game.gear==gear and game.owns_relic("hourglass") and game.hp==63,"Persistence")
 		check(game.ultimate=="Whirlwind" and 4 in game.unlocked,"Ultimate persistence")
 	check(changes==IDS and game.completed and game.phase=="victory","Victory")
 	check(game.final_stats.act==5 and game.final_stats.encounters==5,"Statistics")
 	await snap("victory")
-	game.show_start_screen()
+	if game.chapters:
+		check(game.chapters.active=="victory","Victory page")
+		game.chapters._leave(false)
+	else:
+		game.show_start_screen()
 	game.start_run()
+	if game.chapters: game.chapters._finish(true)
 	check(not game.completed and game.final_stats.is_empty() and game.act==1 and game.wave==0,"Reset")
 	check(game.hp==100 and game.gear.is_empty() and game.owned_relics.is_empty() and game.ultimate=="","Loadout reset")
 	for voice in game.audio.voices:
