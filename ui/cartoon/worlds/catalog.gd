@@ -64,7 +64,8 @@ func clear() -> void:
 	if motion:
 		motion.kill()
 	if page:
-		remove_child(page)
+		# Touch release still traverses this page until input dispatch ends.
+		page.hide()
 		page.queue_free()
 		page = null
 	active = ""

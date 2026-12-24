@@ -3,7 +3,7 @@ extends Node3D
 const Forge = preload("res://equipment/forge.gd")
 const Stage = preload("res://ui/cartoon/stage.gd")
 const S = preload("res://ui/cartoon/skin.gd")
-const KINDS := {"Warrior":0,"Bonecrawler":1,"Crypt Guard":2,"Grave Hexer":3,"Bone King":2,"Flesh Hound":4,"Broodmother":5}
+const Enemies = preload("biome_enemies/adapter.gd")
 
 var stage: Stage
 var fighter: Dictionary
@@ -25,17 +25,19 @@ func attach(kind: String, canvas: Stage, placement: Vector3, art_id := "") -> vo
 	if kind=="Warrior":
 		stage.weapon = "sword"
 		get_parent().layered_equipment = true
-	var texture: Texture2D
-	const CATALOG := "res://characters/biome_enemies/catalog.gd"
-	if art_id!="" and ResourceLoader.exists(CATALOG):
-		var catalog = load(CATALOG)
-		if catalog.has_method("enemy_texture"):
-			texture = catalog.enemy_texture(art_id)
-		if catalog.has_method("portrait_texture"):
-			portrait = catalog.portrait_texture(art_id)
-	var alias: String = kind if KINDS.has(kind) else Stage.Actor.BaseActor.ALIASES.get(kind,kind)
-	var index: int = 6 if texture else KINDS.get(alias,6)
-	fighter = stage.fighter(index,placement.x,placement.y,placement.z,texture,kind)
+		fighter = stage.fighter(0,placement.x,placement.y,placement.z)
+	else:
+		var key: String = art_id if art_id!="" else Stage.Actor.BaseActor.ALIASES.get(kind,kind)
+		fighter = Enemies.attach(stage,key,Vector2(placement.x,placement.y),placement.z)
+		if fighter.is_empty():
+			push_error("Unknown enemy ID " + key)
+			return
+		portrait = fighter.profile.body
+		# Reserve space above rear fighters for the counter and hovering.
+		if placement.y<=301:
+			var height := placement.z*portrait.get_height()/portrait.get_width()
+			var limit := placement.y-196.0-(17.0 if fighter.profile.motion=="hover" else 7.0)
+			fighter.rig.scale *= minf(1.0,limit/height)
 	body = fighter.sprite
 	anchor = fighter.anchor
 	base = anchor.position
@@ -83,8 +85,17 @@ func prepare_swing(effect: int) -> void:
 	if active=="Wrath":
 		stage.trail_color = Color("ffaf33")
 
+func prepare_enemy_contact(magic: bool, remaining: float, target: Vector3) -> void:
+	# Adapter strike ends after wind-up plus 20% of the action.
+	var wind := .55 if magic else (.44 if fighter.profile.motion=="heavy" else .28)
+	var aim := Vector2(target.x-base.x,target.y-base.y+64)
+	Enemies.play(stage,fighter,"cast" if magic else "attack",maxf(.01,remaining)/(wind+.2),aim)
+
 func animate(move: String) -> void:
 	if fighter.dead:
+		return
+	if fighter.has("profile"):
+		Enemies.play(stage,fighter,move)
 		return
 	# Blocking can coincide with a queued swing. Animate the shield independently.
 	if move=="block":

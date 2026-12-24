@@ -59,6 +59,48 @@ func snap(id):
 		await RenderingServer.frame_post_draw
 		check(root.get_texture().get_image().save_png("/tmp/"+id+".png")==OK,"Capture")
 
+const Catalog = preload("res://characters/biome_enemies/catalog.gd")
+
+func check_actor(foe):
+	var visual = foe.node.get_node("CartoonLayer")
+	var profile = visual.fighter.profile
+	check(not foe.node.visible and not foe.node.rig.visible,"Procedural actor visible")
+	check(profile.id==foe.id and profile.body==visual.body.texture and visual.body.texture!=null,"Wrong texture "+foe.id)
+	check(visual.body.is_visible_in_tree() and visual.fighter.has("cue") and visual.fighter.has("fx"),"Disconnected actor "+foe.id)
+	if profile.kind<0:
+		check(profile.body.resource_path==Catalog.ART+foe.id+".webp","Mismatched illustration "+foe.id)
+
+func elites(game):
+	for index in 5:
+		game.act = index+1
+		game.enter_world()
+		game.chapters._finish(true)
+		var elite = game.dungeon.nodes.filter(func(n): return n.type=="elite")[0]
+		for row in elite.row:
+			check(game.dungeon.enter(row*3+elite.lane),"Elite fixture path")
+		game.show_map()
+		game.choose_node(elite.id)
+		var first_pair := Worlds.arena(game.run_seed,game.act,elite)/2
+		var seen := {}
+		for group in 2:
+			if group==1:
+				for candidate in 100:
+					if Worlds.arena(candidate,game.act,elite)/2!=first_pair:
+						game.run_seed = candidate
+						break
+				game.next_wave()
+			for foe in game.foes:
+				seen[foe.id] = true
+				foe.timer = .44
+			await physics_frame
+			await physics_frame
+			await snap(IDS[index]+"-elite-"+str(group))
+			for foe in game.foes:
+				check_actor(foe)
+				check(foe.striking and foe.node.get_node("CartoonLayer").fighter.action.is_running(),"Attack "+foe.id)
+		check(seen.size()==4 and seen.has_all(Array(ROSTERS[index].split(" "))),"Rendered roster")
+		game.active = false
+
 func verify():
 	maps()
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_VIEWPORT
@@ -100,7 +142,9 @@ func verify():
 		if game.room.catalog:
 			check(game.room.backdrop.texture==game.room.catalog.boss_texture(data.id),"Boss art")
 		await snap(data.id)
+		check_actor(game.foes[0])
 		game.apply_hit(0,game.foes[0].hp)
+		check(game.foes[0].node.get_node("CartoonLayer").fighter.dead,"Boss death")
 		for frame in 120:
 			if game.phase=="item_offer": break
 			await process_frame
@@ -130,6 +174,7 @@ func verify():
 	if game.chapters: game.chapters._finish(true)
 	check(not game.completed and game.final_stats.is_empty() and game.act==1 and game.wave==0,"Reset")
 	check(game.hp==100 and game.gear.is_empty() and game.owned_relics.is_empty() and game.ultimate=="","Loadout reset")
+	await elites(game)
 	for voice in game.audio.voices:
 		voice.stop()
 	OS.delay_msec(100)

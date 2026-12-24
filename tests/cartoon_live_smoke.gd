@@ -13,6 +13,11 @@ func check(condition: bool, message: String) -> void:
 		failed = true
 		push_error("Live cartoon smoke: "+message)
 
+func wait_until(condition: Callable, seconds: float) -> void:
+	var deadline := Engine.get_physics_frames()+ceili(seconds*Engine.physics_ticks_per_second)
+	while not condition.call() and Engine.get_physics_frames()<deadline:
+		await process_frame
+
 func frames(count: int) -> void:
 	for i in count:
 		await process_frame
@@ -97,31 +102,26 @@ func verify() -> void:
 	await verify_actor(game.foes[0].node,"actor1")
 	for slot in game.cartoon_hud.loadout.slots.values():
 		check(slot.size==Vector2(90,90),"Distorted ability")
-	await frames(28)
+	await wait_until(func(): return game.attack_busy,1.0)
 	check(game.attack_busy,"Expected automatic attack")
 	await snap("auto")
-	await frames(10)
+	await wait_until(func(): return game.foes[0].hp<game.foes[0].max,.5)
 	check(game.foes[0].hp<game.foes[0].max,"Auto did not damage target")
 	await tap(Vector2(190,648))
 	await frames(4)
 	check(game.shield>0,"Block failed")
 	await snap("block")
 	await tap(Vector2(290,648))
-	await frames(11)
+	await wait_until(func(): return game.foes[0].hp<game.foes[0].max-game.power,.85)
 	check(game.cooldowns[2]>0,"Pummel failed")
 	await snap("pummel")
 	check(game.foes[0].hp<game.foes[0].max-game.power,"Pummel contact")
-	for i in 550:
-		if game.foes[0].hp<=0:
-			break
-		await process_frame
+	await wait_until(func(): return game.foes[0].hp<=0,8.)
+	check(game.foes[0].hp<=0,"Combat timeout")
 	await frames(13)
 	check(not game.cartoon_hud.enemies[0].buttons[0].visible and game.selected==0,"Dead selector")
 	await snap("death")
-	for i in 550:
-		if game.phase in ["reward","item_offer"]:
-			break
-		await process_frame
+	await wait_until(func(): return game.phase in ["reward","item_offer"],3.)
 	await frames(5)
 	check((game.phase=="reward" and game.boon_offers.size()==3 and game.item_offers.is_empty()) or (game.phase=="item_offer" and game.item_offers.size()==3 and game.boon_offers.is_empty()),"Missing upgrades")
 	await snap("upgrade")

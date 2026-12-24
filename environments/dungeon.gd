@@ -8,8 +8,7 @@ signal chest_opening
 signal chest_opened
 
 const CARTOON_HALL = preload("res://ui/cartoon/art/hall.webp")
-const CATALOG := "res://environments/biomes/catalog.gd"
-var catalog = load(CATALOG) if ResourceLoader.exists(CATALOG) else null
+const catalog = preload("res://environments/biomes/catalog.gd")
 
 func supports(id: StringName) -> bool:
 	for definition in preload("../progression/worlds.gd").ACTS:
@@ -18,11 +17,9 @@ func supports(id: StringName) -> bool:
 	return false
 
 func present_arena(stage: Node, variant: int, boss: bool) -> void:
-	if catalog:
-		if not catalog.present(self,stage,biome,variant,boss):
-			push_error("Missing arena for " + biome)
-	else:
-		push_warning("Biome catalog unavailable, using original stage")
+	if not catalog.present(self,stage,biome,variant,boss):
+		push_error("Invalid arena for " + biome)
+
 const SINGLE := {&"cave":"res://environments/passage.png", &"crypt":"res://environments/sanctum.png"}
 var banks := preload("depth.gd").new()
 var previous := Sprite3D.new()
@@ -132,7 +129,8 @@ func _set_room(id: StringName) -> void:
 	previous.hide()
 	previous.texture = null
 	backdrop.flip_h = false
-	backdrop.texture = CARTOON_HALL
+	backdrop.texture = catalog.arena_texture(id,0)
+	backdrop.pixel_size = HEIGHT / float(backdrop.texture.get_height())
 	banks.hide()
 	key.light_color = Color("ffdeb8") if id == &"cave" else Color("dbc1ff")
 	rim.light_color = Color("54dcff") if id == &"cave" else Color("52ffab")

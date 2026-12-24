@@ -38,7 +38,7 @@ func layer(parent,id:String,x:float,y:float,z:float,width:float) -> Sprite3D:
 	c.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	return c
 
-func fighter(kind:int,x:float,floor_y:float,width:float,art:Texture2D=null,title:String="") -> Dictionary:
+func fighter(kind:int,x:float,floor_y:float,width:float) -> Dictionary:
 	var anchor := Node3D.new()
 	world.add_child(anchor)
 	anchor.position = Vector3(x,-floor_y,0)
@@ -52,24 +52,8 @@ func fighter(kind:int,x:float,floor_y:float,width:float,art:Texture2D=null,title
 	rig.scale = Vector3.ONE*width/160.
 	var torso := Node3D.new()
 	rig.add_child(torso)
-	var c: Sprite3D
-	if kind<6:
-		c = layer(torso,"actor"+str(kind),0,80,1,160)
-	else:
-		c = Sprite3D.new()
-		torso.add_child(c)
-		c.texture = art
-		if art:
-			c.pixel_size = 160.0/art.get_width()
-		else:
-			push_warning("Missing illustration for "+title)
-			var label := Label3D.new()
-			c.add_child(label)
-			label.text = title+"\nArt pending"
-			label.position.y = 56
-			label.pixel_size = .45
-	if c.texture:
-		c.position.y = c.texture.get_height()*c.pixel_size*.49
+	var c := layer(torso,"actor"+str(kind),0,80,1,160)
+	c.position.y = c.texture.get_height()*c.pixel_size*.49
 	var hand := Node3D.new()
 	torso.add_child(hand)
 	hand.position = Vector3(64,68,0) if kind==0 else Vector3(-62,66,0)

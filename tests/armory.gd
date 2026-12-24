@@ -95,6 +95,7 @@ func verify():
 	for i in 4: await process_frame
 	# Hold one idle frame for consistent scale, breathing and hand alignment.
 	game.set_process(false)
+	game.set_physics_process(false)
 	stage.set_process(false)
 	await snap("start")
 	wear(["helmet_iron","shield_planks","sword_longsword","chest_vest"])
@@ -148,6 +149,7 @@ func verify():
 	check(stage.enchanted.is_empty() and not stage.pieces.helmet.visible,"restart")
 	stage.set_process(true)
 	game.set_process(true)
+	game.set_physics_process(true)
 	game.unlocked.assign([0,1,2,3,4,5])
 	game.ultimate = "Wrath"
 	game.refresh_ultimate_button()

@@ -30,11 +30,14 @@ func _ready() -> void:
 	streams.siege = preload("siege.ogg")
 
 func _apply() -> void:
-	AudioServer.set_bus_mute(0,settings.mute)
 	for key in ["master","music","effects"]:
 		settings[key] = clampf(settings[key],0,1)
 		var bus := AudioServer.get_bus_index({"master":"Master","music":"DepthsMusic","effects":"DepthsEffects"}[key])
-		AudioServer.set_bus_volume_db(bus,linear_to_db(settings[key]))
+		# Web sample playback updates the gain node when volume changes.
+		# Apply mute last so a volume write cannot restore audible output.
+		var gain: float = 0.0 if settings.mute else settings[key]
+		AudioServer.set_bus_volume_db(bus,linear_to_db(gain))
+	AudioServer.set_bus_mute(0,settings.mute)
 
 func set_audio_settings(values:Dictionary) -> void:
 	for key in settings:
