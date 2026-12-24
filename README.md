@@ -1,4 +1,6 @@
-# Dungeon Gauntlet 0.4.0
+# Dungeon Gauntlet 0.5.0 — Into the Depths
+
+Fight through five acts to defeat the Abyssal King. Open Audio on the map to adjust the mix. See the [release verification and gameplay captures](DEPTHS.md).
 
 Open project.godot in Godot 4.5.1 and press F5. Select a connected room, tap an enemy to target it, block physical hits and interrupt spells with Pummel. Elites teach additional skills. The first boss unlocks Wrath or Whirlwind for the rest of the run.
 

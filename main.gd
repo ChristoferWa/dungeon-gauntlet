@@ -11,6 +11,11 @@ const BOSS_WINDUP := 3.2
 const BOSS_FINAL_WINDUP := 2.6
 var dungeon = DungeonMap.new()
 var loot = Loot.new()
+const Worlds = preload("res://progression/worlds.gd")
+signal world_changed(definition: Dictionary)
+var run_seed := 0
+var completed := false
+var final_stats := {}
 var act := 1
 var camp: Control
 var drain_left := 0.
@@ -105,6 +110,33 @@ var rewards: VBoxContainer
 var elapsed: float = 0
 var save_path = "user://record.save"
 
+const Chapters = preload("res://ui/cartoon/worlds/catalog.gd")
+var chapters := Chapters.new()
+
+func mount_chapters() -> void:
+	var overlay := CanvasLayer.new()
+	overlay.layer = 30
+	add_child(overlay)
+	overlay.add_child(chapters)
+	chapters.audio.bind_combat(audio)
+	chapters.completed.connect(chapter_closed)
+	chapters.skipped.connect(chapter_closed)
+	chapters.menu_requested.connect(show_start_screen)
+	chapters.new_run_requested.connect(start_run)
+	world_changed.connect(func(data):
+		chapters.set_world_audio(data.id,false)
+		chapters.show_intro(data.id,data.act)
+	)
+
+func chapter_closed(kind: String) -> void:
+	match kind:
+		"boss":
+			if phase=="boss_intro":
+				next_wave()
+		"defeated":
+			if phase=="boss_defeated":
+				resolve_world()
+
 func _ready() -> void:
 	if FileAccess.file_exists(save_path):
 		best = int(FileAccess.get_file_as_string(save_path))
@@ -112,6 +144,7 @@ func _ready() -> void:
 	add_child(audio)
 	build_room()
 	build_ui()
+	mount_chapters()
 	show_start_screen()
 
 func material(color: Color, glow: bool = false) -> StandardMaterial3D:
@@ -172,7 +205,7 @@ func build_room() -> void:
 	room.connect("encounter_ready",next_wave)
 	room.connect("chest_opened",show_gear_rewards)
 
-func character(skeleton: bool, boss: bool, kind: String = "Bonecrawler", placement := Vector3(118,495,177)) -> Node3D:
+func character(skeleton: bool, boss: bool, kind: String = "Bonecrawler", placement := Vector3(118,495,177), art_id := "") -> Node3D:
 	var n = Actor.new()
 	n.hide()
 	add_child(n)
@@ -184,7 +217,7 @@ func character(skeleton: bool, boss: bool, kind: String = "Bonecrawler", placeme
 	var visual := CartoonLayer.new()
 	visual.name = "CartoonLayer"
 	n.add_child(visual)
-	visual.attach("Warrior" if not skeleton else kind,cartoon_canvas,placement)
+	visual.attach("Warrior" if not skeleton else kind,cartoon_canvas,placement,art_id)
 	return n
 
 func build_ui() -> void:
@@ -252,7 +285,9 @@ func start_run() -> void:
 	hero = character(false,false)
 	hero_visual = hero.get_node("CartoonLayer")
 	hero.position = home
-	room.call("load_biome",&"cave")
+	completed = false
+	final_stats.clear()
+	run_seed = randi()
 	hp = 100
 	max_hp = 100
 	power = 12
@@ -270,7 +305,7 @@ func start_run() -> void:
 	rage_bonus = 0.0
 	cooldown_bonus = 0.0
 	armor_bonus = 0.0
-	dungeon.generate(act,randi())
+	enter_world()
 	show_map()
 
 func next_wave() -> void:
@@ -296,10 +331,12 @@ func next_wave() -> void:
 	var boss = room_kind == "boss"
 	hero_visual.base.x = 94 if boss else 118
 	hero_visual.stride(0.)
+	var variant := -1 if boss else Worlds.arena(run_seed,act,dungeon.nodes[dungeon.current_id])
+	room.present_arena(cartoon_canvas,variant,boss)
 	var count = Loot.count_for(room_kind,loot.row,act)
 	for i in range(count):
-		var kinds = ["Bonecrawler","Flesh Hound","Grave Hexer"] if room.get("biome")==&"cave" else ["Crypt Guard","Grave Hexer","Bonecrawler"]
-		var kind: String = ("Broodmother" if room.get("biome")==&"cave" else "Bone King") if boss else kinds[Loot.enemy_index(i,loot.row,act,room_kind)]
+		var actor := Worlds.enemy(act,loot.row,room_kind,i,variant)
+		var kind: String = actor.name
 		# x, baseline and width in the same 480x800 space as the approved stage.
 		var feet := Vector3(351,481,147)
 		var tag := Vector2(325,260)
@@ -315,18 +352,29 @@ func next_wave() -> void:
 		if count==3 and i==0:
 			feet = Vector3(351,521,132)
 			tag = Vector2(325,297)
-		var n = character(true,boss,kind,feet)
+		var n = character(true,boss,kind,feet,actor.id)
 		n.position = room.call("enemy_spawns",count)[i]
 		var life = Loot.life_for(room_kind,loot.row,act)
-		var magic: bool = kind in ["Grave Hexer","Bone King"]
-		var period: float = 4.8 if magic else (2.9 if kind=="Flesh Hound" else 3.8)
-		foes.append({"node":n,"hp":life,"max":life,"name":kind,"magic":magic,"period":period,"timer":3.0+i*1.6,"warned":false})
+		actor.merge({"node":n,"hp":life,"max":life,"timer":3.0+i*1.6,"warned":false})
+		foes.append(actor)
 		if boss:
 			foes[i]["boss"] = true
 			foes[i]["attack_index"] = 0
 			foes[i]["enraged"] = false
 			configure_boss_attack(foes[i],true)
 		cartoon_hud.add_target(tag,feet,select_target.bind(i))
+		if boss:
+			var visual: CartoonLayer = n.get_node("CartoonLayer")
+			var portrait := visual.portrait if visual.portrait else visual.body.texture
+			if portrait:
+				var icon := TextureRect.new()
+				icon.texture = portrait
+				icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				icon.position = Vector2(-60,8)
+				icon.size = Vector2(56,56)
+				cartoon_hud.enemies[i].tag.add_child(icon)
 	selected = 0
 	cooldowns = [0.0,0.0,0.0,0.0,0.0]
 	shield = 0
@@ -424,8 +472,7 @@ func use_ability(i: int) -> void:
 			interrupt_target()
 			queue_attack(selected,power*1.5*ability_multiplier(5),5)
 
-func _process(delta: float) -> void:
-	elapsed += delta
+func _physics_process(delta: float) -> void:
 	if active:
 		wrath_cooldown = maxf(0,wrath_cooldown-delta)
 		wrath_left = maxf(0,wrath_left-delta)
@@ -455,6 +502,8 @@ func _process(delta: float) -> void:
 		elif alive > 0:
 			update_enemy_attacks(delta)
 
+func _process(delta: float) -> void:
+	elapsed += delta
 	cartoon_canvas.visible = active or phase in ["dead","travel","path"]
 	status.position.y = 545 if active else 115
 	if phase=="travel":
@@ -482,6 +531,8 @@ func clear_rewards() -> void:
 	rewards.show()
 
 func finish_wave() -> void:
+	if room_kind=="boss":
+		chapters.set_world_audio(Worlds.world(act).id,false)
 	hero_visual.stop()
 	active = false
 	phase = "reward"
@@ -608,7 +659,7 @@ func play_next_attack() -> void:
 		hero.rotation.y = atan2(direction.x,direction.z)
 		hero.call("run")
 		hero_visual.aim_at(target.get_node("CartoonLayer"))
-		attack_tween = create_tween()
+		attack_tween = create_tween().set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
 		attack_tween.tween_method(hero_visual.stride,0.,1.,.19).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		attack_tween.parallel().tween_property(hero,"position",contact,0.19).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 		attack_tween.tween_callback(func():
@@ -663,12 +714,15 @@ func update_enemy_attacks(delta: float) -> void:
 		if f.timer <= warning_window(f) and not f.warned:
 			f.warned = true
 			audio.play_sound("cast" if f.magic else "warning")
+		if f.timer<=.45 and not f.get("striking",false):
+			f.striking = true
+			f.node.get_node("CartoonLayer").prepare_enemy_contact(f.magic,f.timer,hero_visual.base)
 		if f.timer > 0:
 			continue
 		var boss_attack: bool = f.get("boss",false)
 		var attack_name: String = f.get("attack_name",f.name)
 		f.node.attack()
-		cartoon_motion(f.node,"cast" if f.magic else "attack")
+		f.striking = false
 		var blocked: bool = not f.magic and shield > 0
 		var magic_hit: bool = f.magic
 		var damage: float = Loot.hit_for(room_kind,loot.row,act)*(1.55 if f.magic else 1.0)
@@ -746,6 +800,9 @@ func on_enemy_death_finished() -> void:
 	deaths_pending = maxi(0,deaths_pending-1)
 
 func show_start_screen() -> void:
+	chapters.clear()
+	chapters.set_world_audio("",false)
+	rewards.hide()
 	active = false
 	phase = "menu"
 	start_layer = CanvasLayer.new()
@@ -765,7 +822,7 @@ func show_start_screen() -> void:
 	panel.add_theme_constant_override("separation",18)
 	panel.theme = fantasy_theme()
 	center.add_child(panel)
-	for entry in [["DUNGEON GAUNTLET",28],["INTO THE DARKNESS",19],["VERSION v"+version,24],["Personal best: "+str(best),16]]:
+	for entry in [["DUNGEON GAUNTLET",28],["INTO THE DEPTHS",19],["VERSION v"+version,24],["Personal best: "+str(best),16]]:
 		var label = Label.new()
 		label.text = entry[0]
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -799,13 +856,13 @@ func show_map() -> void:
 	map_layer.add_child(background)
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	background.color = CartoonSkin.INK
-	CartoonSkin.pic(background,"valley",Rect2(0,0,480,800),true).modulate = Color(.33,.33,.43)
+	Chapters.backdrop(background,Worlds.world(act).id)
 	var title_label := Label.new()
 	background.add_child(title_label)
 	title_label.position = Vector2(12,12)
 	title_label.size = Vector2(456,65)
 	title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title_label.text = "ACT %d — %s\nHP %d/%d   •   Gold %d" % [act,"Hollow Caverns" if act%2==1 else "Forgotten Crypt",int(hp),int(max_hp),gold]
+	title_label.text = "ACT %d — %s\nHP %d/%d   •   Gold %d" % [act,Worlds.world(act).name,int(hp),int(max_hp),gold]
 	title_label.add_theme_font_size_override("font_size",19)
 	var graph := VisualMap.new()
 	background.add_child(graph)
@@ -821,6 +878,7 @@ func show_map() -> void:
 	hint.text = "Choose a connected room"
 	var bag_button := Button.new()
 	background.add_child(bag_button)
+	CartoonSkin.button(background,"Audio",Rect2(9,52,95,42),chapters.show_settings.bind(Worlds.world(act).id))
 	bag_button.position = Vector2(365,52)
 	bag_button.size = Vector2(106,42)
 	bag_button.text = "Bag %d/%d" % [backpack.size(),BAG_CAPACITY]
@@ -830,7 +888,7 @@ func map_position(node: Dictionary) -> Vector2:
 	return Vector2(240 if node.type=="boss" else 83+157*int(node.lane),610-64*int(node.row))
 
 func choose_node(id: int) -> void:
-	if phase!="map" or not dungeon.enter(id):
+	if phase!="map" or (chapters and chapters.active!="") or not dungeon.enter(id):
 		return
 	map_layer.queue_free()
 	map_layer = null
@@ -842,7 +900,12 @@ func choose_node(id: int) -> void:
 		if is_instance_valid(f.node):
 			f.node.hide()
 	match room_kind:
-		"combat","elite","boss": next_wave()
+		"combat","elite": next_wave()
+		"boss":
+			phase = "boss_intro"
+			var world_id: String = Worlds.world(act).id
+			chapters.set_world_audio(world_id,true)
+			chapters.show_boss_intro(world_id,Worlds.enemy(act,loot.row,"boss",0,-1).name)
 		"treasure": show_item_choices("treasure",false)
 		"shop": show_item_choices("shop",true)
 		"campfire": show_camp()
@@ -867,9 +930,8 @@ func show_camp() -> void:
 	rewards.get_parent().add_child(camp)
 	camp.size = Vector2(480,800)
 	CartoonSkin.panel(camp,Rect2(0,0,480,800),CartoonSkin.INK)
-	CartoonSkin.pic(camp,"rest",Rect2(0,0,480,480))
+	Chapters.room_header(camp,Worlds.world(act).id,"campfire")
 	CartoonSkin.panel(camp,Rect2(9,414,462,325),CartoonSkin.PANEL,Color("746189"),22)
-	CartoonSkin.label(camp,"Crystal Hollow",Rect2(0,379,480,61),42)
 	var after := minf(max_hp,hp+max_hp*.3)
 	CartoonSkin.label(camp,"HP %.1f / %d    •    Choose one" % [hp,max_hp],Rect2(0,443,480,32),21,CartoonSkin.GOLD)
 	for i in 2:
@@ -969,7 +1031,7 @@ func equip_item(item: Dictionary) -> bool:
 	return true
 
 func finish_node() -> void:
-	if phase in ["map","combat","dead","menu","ability_choice","ultimate_choice","relic_choice"]:
+	if phase in ["map","combat","dead","menu","victory","boss_intro","boss_defeated","ability_choice","ultimate_choice","relic_choice"]:
 		return
 	rewards.hide()
 	if room_kind=="elite" or (room_kind=="boss" and act>1):
@@ -1017,12 +1079,33 @@ func choose_ultimate(choice: String) -> void:
 	refresh_ultimate_button()
 	advance_map()
 
+func enter_world() -> void:
+	var definition := Worlds.world(act)
+	loot.act = act
+	dungeon.generate(act,run_seed)
+	room.load_biome(definition.presentation)
+	world_changed.emit(definition)
+
 func advance_map() -> void:
+	if completed:
+		return
 	rewards.hide()
-	if room_kind=="boss":
-		act += 1
-		room.call("load_biome",&"cave" if act%2==1 else &"crypt")
-		dungeon.generate(act,randi())
+	if room_kind!="boss":
+		show_map()
+	else:
+		phase = "boss_defeated"
+		chapters.show_boss_defeated(Worlds.world(act).id,foes[0].name)
+
+func resolve_world() -> void:
+	if act==Worlds.ACTS.size():
+		completed = true
+		active = false
+		phase = "victory"
+		final_stats = {"act":act,"encounters":wave,"hp":hp,"gold":gold}
+		chapters.show_victory({"acts":act,"encounters":wave,"gear":gear,"relics":owned_relics.size()})
+		return
+	act += 1
+	enter_world()
 	show_map()
 
 func ability_multiplier(i: int) -> float:
@@ -1366,8 +1449,7 @@ func configure_boss_attack(f: Dictionary, first: bool) -> void:
 	# Alternation keeps both starting counters viable without requiring new skills.
 	var magic: bool = int(f.attack_index)%2==1
 	f.magic = magic
-	var spider: bool = f.name=="Broodmother"
-	f.attack_name = ("Venom Eruption" if spider else "Soul Drain") if magic else ("Crushing Mandibles" if spider else "King's Judgment")
+	f.attack_name = Worlds.ACTS[act-1].attacks[int(magic)]
 	f.damage_fraction = .44 if magic else .52
 	f.windup = BOSS_FINAL_WINDUP if f.enraged else BOSS_WINDUP
 	# Each attack family repeats no sooner than 9 seconds, even in enrage.
@@ -1376,6 +1458,8 @@ func configure_boss_attack(f: Dictionary, first: bool) -> void:
 	f.warned = false
 
 func cancel_enemy_cast(f: Dictionary) -> void:
+	f.striking = false
+	cartoon_motion(f.node,"idle")
 	cartoon_canvas.flare_design("helmet","helmet_spellbreaker")
 	if f.get("boss",false):
 		var remaining: float = maxf(0,float(f.timer))

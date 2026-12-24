@@ -29,10 +29,7 @@ static func count_for(kind:String, depth:int, chapter:int) -> int:
 	return 1 if chapter==1 and depth<2 else 2
 
 static func enemy_index(i:int, depth:int, chapter:int, kind:String) -> int:
-	if kind=="elite": return i
-	if chapter==1 and depth==1: return 2
-	if chapter%2==0: return i
-	return 0 if i==0 else (1 if depth<4 else 2)
+	return preload("worlds.gd").enemy_index(i,depth,chapter,kind)
 
 static func life_for(kind:String, depth:int, chapter:int) -> float:
 	var scale := 1.+.17*(chapter-1)

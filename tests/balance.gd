@@ -1,7 +1,7 @@
 extends SceneTree
-# Fixed-step proxy. Run the same script against main with -- legacy.
+# Fixed-step proxy. Use the same seed range and act count on the baseline.
 const Game = preload("res://main.gd")
-const N = 300
+const N = 1000
 var legacy = "legacy" in OS.get_cmdline_user_args()
 var stats
 var tiers
@@ -19,7 +19,7 @@ var rows
 
 func _initialize():
 	for policy in ["rest","combat","elite","shop","skilled","average"]:
-		stats = {"boss1":0,"boss2":0,"boss3":0,"elite":0,"won":0,"camp":0,"rest":0,"income":0,"healed":0}
+		stats = {"boss1":0,"boss2":0,"boss3":0,"boss4":0,"boss5":0,"elite":0,"won":0,"camp":0,"rest":0,"income":0,"healed":0}
 		rows = {}
 		tiers = [0,0,0,0,0]
 		earliest = 99
@@ -49,7 +49,7 @@ func run(policy,s):
 	money = 0
 	skill = false
 	var wave = 0
-	for act in range(1,4):
+	for act in range(1,6):
 		map.generate(act,s*10+act)
 		for row in 10:
 			var options = map.available()
@@ -150,9 +150,14 @@ func fight(wave,act,row,kind,accuracy):
 		hit = loot.hit_for(kind,row,act)
 	var enemies = []
 	for i in count:
-		var index = (i+wave-1)%3 if legacy else loot.enemy_index(i,row,act,kind)
-		var magic = not boss and index==(2 if act%2 else 1)
-		var period = 4.8 if magic else (2.9 if index==1 and act%2 else 3.8)
+		var actor = Game.Worlds.enemy(act,row,kind,i,0)
+		var magic = actor.magic
+		var period = actor.period
+		if legacy:
+			var index = (i+wave-1)%3
+			var profile = Game.Worlds.ACTS[act-1].profiles[index]
+			magic = not boss and profile=="magic"
+			period = 4.8 if magic else (2.9 if profile=="fast" else 3.8)
 		enemies.append([life,4.5 if boss else (randf_range(1.9,3.8)+i*.45 if legacy else 3.+i*1.6),magic,period])
 	var block = 0.
 	var interrupt = 0.

@@ -8,7 +8,18 @@ signal chest_opening
 signal chest_opened
 
 const CARTOON_HALL = preload("res://ui/cartoon/art/hall.webp")
-const ART := {&"cave": CARTOON_HALL, &"crypt": CARTOON_HALL}
+const catalog = preload("res://environments/biomes/catalog.gd")
+
+func supports(id: StringName) -> bool:
+	for definition in preload("../progression/worlds.gd").ACTS:
+		if definition.id == id:
+			return true
+	return false
+
+func present_arena(stage: Node, variant: int, boss: bool) -> void:
+	if not catalog.present(self,stage,biome,variant,boss):
+		push_error("Invalid arena for " + biome)
+
 const SINGLE := {&"cave":"res://environments/passage.png", &"crypt":"res://environments/sanctum.png"}
 var banks := preload("depth.gd").new()
 var previous := Sprite3D.new()
@@ -102,7 +113,7 @@ func enemy_spawns(count: int) -> Array[Vector3]:
 	return slots
 
 func load_biome(id: StringName) -> bool:
-	if busy or not ART.has(id):
+	if busy or not supports(id):
 		return false
 	_set_room(id)
 	return true
@@ -118,7 +129,8 @@ func _set_room(id: StringName) -> void:
 	previous.hide()
 	previous.texture = null
 	backdrop.flip_h = false
-	backdrop.texture = ART[id]
+	backdrop.texture = catalog.arena_texture(id,0)
+	backdrop.pixel_size = HEIGHT / float(backdrop.texture.get_height())
 	banks.hide()
 	key.light_color = Color("ffdeb8") if id == &"cave" else Color("dbc1ff")
 	rim.light_color = Color("54dcff") if id == &"cave" else Color("52ffab")
@@ -158,7 +170,7 @@ func _opened() -> void:
 func transition_to(hero: Node3D, side: int, destination: StringName = &"") -> bool:
 	if destination == &"":
 		destination = biome
-	if busy or not ART.has(destination) or side not in [-1,1] or not is_instance_valid(hero):
+	if busy or not supports(destination) or side not in [-1,1] or not is_instance_valid(hero):
 		return false
 	busy = true
 	paths.hide()
@@ -204,7 +216,7 @@ func add_shadow(actor: Node3D, width := 2.45) -> void:
 	actor.add_child(shadow)
 
 func _layout(side: int) -> void:
-	var art: Texture2D = ART[biome] if side==0 else load(SINGLE[biome])
+	var art: Texture2D = CARTOON_HALL if side==0 or not SINGLE.has(biome) else load(SINGLE[biome])
 	if backdrop.texture==art and backdrop.flip_h==(side<0):
 		return
 	if dissolve:
